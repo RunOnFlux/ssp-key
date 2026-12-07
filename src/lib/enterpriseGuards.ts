@@ -173,8 +173,34 @@ export function validateVaultSigningRequest(request: unknown): string | null {
       request.vaultIndex,
       addressIndexes,
     );
-    if (chainType !== 'evm' && chainType !== 'sol' && !addressIndexes.length) {
+    if (chainType === 'tron') {
+      // TRON: a contract vault. There are no inputs to describe (the source
+      // address index is inputDetails[0].addressIndex, 0 when absent, as for
+      // EVM / Solana); what must be present is the structured Op the digest
+      // in rawUnsignedTx is recomputed from.
+      const { tronOp } = request;
+      if (
+        tronOp === undefined ||
+        tronOp === null ||
+        tronOp === '' ||
+        (typeof tronOp !== 'string' && !isPlainObject(tronOp))
+      ) {
+        return 'TRON vault request carries no operation (tronOp)';
+      }
+    } else if (
+      chainType !== 'evm' &&
+      chainType !== 'sol' &&
+      !addressIndexes.length
+    ) {
       return 'UTXO vault request carries no input details';
+    }
+    if (
+      chainType !== 'tron' &&
+      request.tronOp !== undefined &&
+      request.tronOp !== null &&
+      request.tronOp !== ''
+    ) {
+      return 'TRON operation on a non-TRON chain';
     }
     if (typeof request.rawUnsignedTx !== 'string' || !request.rawUnsignedTx) {
       return 'request carries no transaction to verify';

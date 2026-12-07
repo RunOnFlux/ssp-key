@@ -11,6 +11,7 @@ import { cryptos } from '../../types';
 import BlurOverlay from '../../BlurOverlay';
 
 import { blockchains } from '@storage/blockchains';
+import { isChainSelectable, selectableChainKeys } from '../../lib/chainList';
 
 import * as CryptoJS from 'crypto-js';
 
@@ -90,7 +91,12 @@ const Receive = (props: { actionStatus: (status: boolean) => void }) => {
       })
       .catch((error) => {
         console.log(error);
-        setAddress(t('home:chain_not_synced_scan'));
+        // TRON before its contracts are live: there is nothing to sync yet
+        setAddress(
+          !isChainSelectable(selectedChain)
+            ? t('home:err_tron_not_live')
+            : t('home:chain_not_synced_scan'),
+        );
       });
   }, [selectedPath, selectedChain]);
 
@@ -281,7 +287,7 @@ const Receive = (props: { actionStatus: (status: boolean) => void }) => {
                 selectedValue={selectedChain}
                 onValueChange={(itemValue) => setSelectedChain(itemValue)}
               >
-                {Object.keys(blockchains).map((key) => (
+                {selectableChainKeys().map((key) => (
                   <Picker.Item
                     color={Colors.textInput}
                     label={blockchains[key].name}

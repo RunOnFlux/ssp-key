@@ -32,6 +32,9 @@ export default [
             'shim.js',
             'src/lib/secp256k1Noble.js',
           ],
+          // Nine files above; typescript-eslint refuses more than 8 by default
+          // ("Too many files (>8) have matched the default project").
+          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 10,
           defaultProject: './tsconfig.json',
         },
         tsconfigRootDir: import.meta.dirname,

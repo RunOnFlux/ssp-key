@@ -21,6 +21,7 @@ import { getMasterXpriv, getMasterXpub } from '../../lib/wallet';
 import BlurOverlay, { useAppPrivacyCover } from '../../BlurOverlay';
 
 import { blockchains } from '@storage/blockchains';
+import { selectableChainKeys } from '../../lib/chainList';
 
 import * as CryptoJS from 'crypto-js';
 
@@ -455,7 +456,7 @@ const SSPKeyDetails = (props: { actionStatus: (status: boolean) => void }) => {
                   setSelectedChain(itemValue);
                 }}
               >
-                {Object.keys(blockchains).map((key) => (
+                {selectableChainKeys().map((key) => (
                   <Picker.Item
                     color={Colors.textInput}
                     label={blockchains[key].name}

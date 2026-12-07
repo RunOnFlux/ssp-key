@@ -34,6 +34,7 @@ import {
   evaluateVaultDescriptor,
   fluxNodeRequestFingerprint,
   vaultSolBinding,
+  vaultTronBinding,
   type OwnVaultIdentity,
   type VaultDescriptorVerdict,
 } from '../../../lib/vaultDescriptorGate';
@@ -52,8 +53,14 @@ import {
   messageDigestMatches,
   userOpHashMatches,
 } from '../../../lib/userOpVerify';
+import {
+  applyVaultTronDecode,
+  type TronVaultBinding,
+  type TronVaultDecodeState,
+} from '../../../lib/tronVault';
+import { isTronChainLive } from '../../../lib/tron';
+import { getCryptoUsdRateForCap, prefetchRates } from '../../../lib/rates';
 import { useSocket } from '../../../hooks/useSocket';
-import { prefetchRates } from '../../../lib/rates';
 import type { RecoveryRequestPayload } from '../../../lib/recoveryHandler';
 
 /**
@@ -352,7 +359,12 @@ export function usePendingRequests(
   );
   const [solDecodeState, setSolDecodeState] =
     useState<VaultSolDecodeState | null>(null);
-  // Monotonic token guarding the async sol decode — a decode started for an
+  // TRON vault verdict (digest recomputed from tronOp, vault re-derived,
+  // enterprise policy): null while not yet computed. Approval is allowed ONLY
+  // from { status: 'ok' }.
+  const [tronDecodeState, setTronDecodeState] =
+    useState<TronVaultDecodeState | null>(null);
+  // Monotonic token guarding the async sol AND tron decodes — a decode started for an
   // older vault payload must never overwrite the verdict of a newer one
   // (bumped on every new request and on reject/completion cleanup).
   const solDecodeSeqRef = useRef(0);
@@ -420,6 +432,15 @@ export function usePendingRequests(
       rejectUnsupportedChain('tx', chain);
       return;
     }
+    if (blockchains[chain].chainType === 'tron' && !isTronChainLive(chain)) {
+      // The SDK has no pinned deployment for this network yet: nothing about
+      // a TRON vault can be verified, so the request is refused outright and
+      // SSP Wallet is told (txrejected) instead of waiting.
+      console.log('[Pending Requests] TRON not live, refusing tx:', chain);
+      displayMessage('error', t('home:err_tron_not_live'), 6000);
+      onUnsupportedChain?.('tx', chain);
+      return;
+    }
     // Warm the USD rates while the approval screen mounts and decodes.
     prefetchRates();
     setActiveChain(chain);
@@ -444,7 +465,11 @@ export function usePendingRequests(
   const handleEvmSigningRequest = (data: evmSigningRequest) => {
     // never log the request body — it carries the wallet's partial signature
     console.log('[EVM Signing] request received:', data.chain);
-    if (!isSupportedChain(data.chain)) {
+    if (
+      !isSupportedChain(data.chain) ||
+      // TRON message signing is out of scope (TRON_SSP_CONTRACT.md §7)
+      blockchains[data.chain].chainType === 'tron'
+    ) {
       rejectUnsupportedChain('evmsigning', data.chain);
       return;
     }
@@ -531,6 +556,7 @@ export function usePendingRequests(
     const decodeSeq = solDecodeSeqRef.current;
     setDecodedVaultTx(null);
     setSolDecodeState(null);
+    setTronDecodeState(null);
     // The vault checks below are synchronous and heavy on large vaults
     // (every M-of-N key combination), so the screen opens first with its
     // "Verifying vault…" state and the checks run once it has drawn. Nothing
@@ -653,6 +679,42 @@ export function usePendingRequests(
             }
           },
           { requestDigest, vaultBinding },
+        );
+      } else if (chainType === 'tron') {
+        // TRON: rawUnsignedTx is the Op digest — recompute it from tronOp,
+        // re-derive the vault from its signers/threshold and decode the Op
+        // under the enterprise policy (lib/tronVault.ts). Never the utxolib
+        // path below. Offline except for the TRX/USD rate behind the fee
+        // cap; seq-guarded like the sol decode; the decoded view is bound to
+        // this request (CHN-5).
+        // VD-4: the Op must come from the vault the pinned descriptor
+        // derives at this address index (signers, threshold, address). A
+        // vault that cannot be derived (TRON not live) blocks approval.
+        let tronBinding: TronVaultBinding;
+        try {
+          tronBinding = vaultTronBinding(vaultDescriptor, vaultAddressIndex);
+        } catch (error) {
+          const reason =
+            error instanceof Error ? error.message : 'not a TRON vault';
+          setDecodedVaultTx(failed(reason));
+          setTronDecodeState({ status: 'failed', reasons: [reason] });
+          return;
+        }
+        void applyVaultTronDecode(
+          data,
+          (tx) => {
+            if (solDecodeSeqRef.current === decodeSeq) {
+              setDecodedVaultTx(bind(tx));
+            }
+          },
+          (state) => {
+            if (solDecodeSeqRef.current === decodeSeq) {
+              setTronDecodeState(state);
+            }
+          },
+          // fee-cap rate: the verdict never waits long for the relay
+          getCryptoUsdRateForCap,
+          tronBinding,
         );
       } else {
         // UTXO: decode from raw TX hex, pass first input scripts for sender derivation
@@ -780,10 +842,11 @@ export function usePendingRequests(
   const clearVaultSigningState = () => {
     // also drops a pin confirmation staged for this request (VD-3)
     clearVaultRequestState('vaultsign');
-    solDecodeSeqRef.current += 1; // discard any in-flight sol decode
+    solDecodeSeqRef.current += 1; // discard any in-flight sol/tron decode
     setVaultSigningData(null);
     setDecodedVaultTx(null);
     setSolDecodeState(null);
+    setTronDecodeState(null);
   };
 
   useEffect(() => {
@@ -904,6 +967,7 @@ export function usePendingRequests(
     vaultSigningData,
     decodedVaultTx,
     solDecodeState,
+    tronDecodeState,
     fluxNodeStartData,
     setFluxNodeStartData,
     keyNonceSyncDialogOpen,

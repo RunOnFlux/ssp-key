@@ -50,6 +50,7 @@ import { cryptos } from '../../types';
 import { useAppSelector } from '../../hooks';
 
 import { blockchains } from '@storage/blockchains';
+import { selectableChainKeys } from '../../lib/chainList';
 
 import * as resources from '../../translations/resources';
 import BlurOverlay from '../../BlurOverlay';
@@ -965,7 +966,7 @@ const SettingsSection = (props: {
                 selectedValue={selectedChain}
                 onValueChange={(itemValue) => setSelectedChain(itemValue)}
               >
-                {Object.keys(blockchains).map((key) => (
+                {selectableChainKeys().map((key) => (
                   <Picker.Item
                     label={blockchains[key].name}
                     color={Colors.textInput}

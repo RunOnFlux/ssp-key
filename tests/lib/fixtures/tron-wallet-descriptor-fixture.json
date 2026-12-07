@@ -1,0 +1,248 @@
+{
+  "_about": "TRON vault-descriptor fixture built by ssp-wallet (feat/tron-vaults, uncommitted) from ~/repos/tron-ssp-vectors.json mnemonics. Network = vectors test network (factory THEmkX…, implementation TJEfVH…, mainnet chainId). Derivation: leaf = xpub/vaultIndex/addressIndex per member role; SDK buildEnterpriseConfig(leafPubKeys, dual ? 2*M : M) + deriveVault. xpub attestations are real (Bitcoin signed message, non-deterministic).",
+  "network": {
+    "chainId": "728126428",
+    "factory": "THEmkXNjoxz6zj7wDBtXRd1DCYeLTvRYSB",
+    "implementation": "TJEfVHrNkFfPdyNVFmY8cvJPm77rDQfSn3"
+  },
+  "mnemonics": {
+    "W": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "Kk": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    "S3": "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+    "Z": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+  },
+  "members": {
+    "A": {
+      "wallet": "W",
+      "key": "Kk",
+      "wkIdentity": "bc1qymh8ejqg68k6wrsssvg8a7753656xp2l4rw79xxzyhq64hxdkjaqmfvfw5"
+    },
+    "B": {
+      "wallet": "S3",
+      "key": "Z",
+      "wkIdentity": "bc1qu2u8jzh9gck4u4p5v22yzsrxsz2dcqaffjmlfxge9hf7epkkskfqj8lh3t"
+    },
+    "C": {
+      "wallet": "Kk",
+      "key": "S3",
+      "wkIdentity": "bc1qdgqvq2rcucltn329a0kw0gnf5d5xcyf0jkry2mmlzlju4wj3lkwsqmpv8c"
+    }
+  },
+  "rules": {
+    "family": "tron",
+    "modes": [
+      "dual",
+      "key_only",
+      "wallet_only"
+    ],
+    "nullModeRefused": true,
+    "maxMembers": {
+      "dual": 20,
+      "key_only": 40,
+      "wallet_only": 40
+    },
+    "addressCompare": "case-sensitive",
+    "notLive": "VaultDescriptorError code 'unsupported', message 'TRON vaults are not live yet (<chain>)'"
+  },
+  "vectors": [
+    {
+      "name": "tron-dual-2of2 (members A,B)",
+      "descriptor": {
+        "v": 1,
+        "orgId": "66f1a0000000000000000064",
+        "vaultId": "66f1a0000000000000000100",
+        "orgIndex": 100,
+        "vaultIndex": 0,
+        "chain": "tron",
+        "signingMode": "dual",
+        "requiredSigners": 2,
+        "members": [
+          {
+            "wkIdentity": "bc1qu2u8jzh9gck4u4p5v22yzsrxsz2dcqaffjmlfxge9hf7epkkskfqj8lh3t",
+            "walletPubKey": "032d90d01cd58e44ab4354e6b9766e72ebfaf09ea63cd0a1fc2d73d85d0d1b74e1",
+            "keyPubKey": "02e5c09cb259e5d8626e4811c2682ec2e64d11550e9520a90a01b23a92de3a91af",
+            "xpubWallet": "xpub6Dsisqu5WXsG6xo4KctbXbL516DapH9k1GyAr9aKSKmfvoxecps3HyBM44aMfRfztM3jjcHmWHbNW4JModpG7BUnDBMjeVeg7DQqG7yZ5YD",
+            "xpubKey": "xpub6F5NrTTr6c1Kw7K488aShjmsagfnf4SEh2A5zZ6sEQ7GYkHLHA8EbKYAa68Nva2S2Dsmpy7HnJW9E99NSFjFaKopvbmF4pveGRCYBpdwUg9",
+            "walletXpubSignature": "H0352cucm+eav5CxgwBUFGvJ1fAi6A4zRJBs0wRRaMIEW7mP+Y3N4HpfXBWEw6EYBOfZpVRuffj1CAFN5eWsN+c=",
+            "keyXpubSignature": "H7yzshUu06+pFQsh7eOfCOLI9LK1S44P3+S5e7WJKfUKDvWEfIOOL40vLXxZPOMUNvj5YmZjzyrtVPduQrNDy3c="
+          },
+          {
+            "wkIdentity": "bc1qymh8ejqg68k6wrsssvg8a7753656xp2l4rw79xxzyhq64hxdkjaqmfvfw5",
+            "walletPubKey": "024cec9c5d2dcf594d0b99a4d02d79d571f2e82ed0e69bcb4666a89373566f0932",
+            "keyPubKey": "022aee39892a7852dcc1985c2b1cf61aaccab99589cf6f6e9a20b8ee6ff8a4a53f",
+            "xpubWallet": "xpub6EZMHM4C8bThZ5uZFaYXEnqhciHRpLttAmysQqAgapkbVPZ8grZBTNhTPYsqpNHfDGVY27s4strsC2ri6E15miziBrrwhFHGkvodV42TdNC",
+            "xpubKey": "xpub6Egt1vChFgn9AySQkqsdbUmmhz8ss7mQstycTyDTewFhVuQpX9eq9kY2N4kwyUyhWGQGW2CXstRwRZVnisUXsNBAhoxiDdgunP525vymZSE",
+            "walletXpubSignature": "IHtt9FjI3IPCx4AVNvI9V0kXxmJm1gQAnp31MBEZQflEAYjXQquVrehjWEpa5zl6RUOvju5uaRspS8wpXJ++tMA=",
+            "keyXpubSignature": "H7mh2eOtPARQp2YYE1BjHaLtF1VjvHYMT+n4GwJr1eEbV2FxPCC2nALwYrBs/c+8Ljwm6hXgkfOfHLFyhv4p7Cc="
+          }
+        ]
+      },
+      "canonicalJson": "{\"v\":1,\"orgId\":\"66f1a0000000000000000064\",\"vaultId\":\"66f1a0000000000000000100\",\"orgIndex\":100,\"vaultIndex\":0,\"chain\":\"tron\",\"signingMode\":\"dual\",\"requiredSigners\":2,\"members\":[{\"wkIdentity\":\"bc1qu2u8jzh9gck4u4p5v22yzsrxsz2dcqaffjmlfxge9hf7epkkskfqj8lh3t\",\"walletPubKey\":\"032d90d01cd58e44ab4354e6b9766e72ebfaf09ea63cd0a1fc2d73d85d0d1b74e1\",\"keyPubKey\":\"02e5c09cb259e5d8626e4811c2682ec2e64d11550e9520a90a01b23a92de3a91af\",\"xpubWallet\":\"xpub6Dsisqu5WXsG6xo4KctbXbL516DapH9k1GyAr9aKSKmfvoxecps3HyBM44aMfRfztM3jjcHmWHbNW4JModpG7BUnDBMjeVeg7DQqG7yZ5YD\",\"xpubKey\":\"xpub6F5NrTTr6c1Kw7K488aShjmsagfnf4SEh2A5zZ6sEQ7GYkHLHA8EbKYAa68Nva2S2Dsmpy7HnJW9E99NSFjFaKopvbmF4pveGRCYBpdwUg9\",\"walletXpubSignature\":\"H0352cucm+eav5CxgwBUFGvJ1fAi6A4zRJBs0wRRaMIEW7mP+Y3N4HpfXBWEw6EYBOfZpVRuffj1CAFN5eWsN+c=\",\"keyXpubSignature\":\"H7yzshUu06+pFQsh7eOfCOLI9LK1S44P3+S5e7WJKfUKDvWEfIOOL40vLXxZPOMUNvj5YmZjzyrtVPduQrNDy3c=\"},{\"wkIdentity\":\"bc1qymh8ejqg68k6wrsssvg8a7753656xp2l4rw79xxzyhq64hxdkjaqmfvfw5\",\"walletPubKey\":\"024cec9c5d2dcf594d0b99a4d02d79d571f2e82ed0e69bcb4666a89373566f0932\",\"keyPubKey\":\"022aee39892a7852dcc1985c2b1cf61aaccab99589cf6f6e9a20b8ee6ff8a4a53f\",\"xpubWallet\":\"xpub6EZMHM4C8bThZ5uZFaYXEnqhciHRpLttAmysQqAgapkbVPZ8grZBTNhTPYsqpNHfDGVY27s4strsC2ri6E15miziBrrwhFHGkvodV42TdNC\",\"xpubKey\":\"xpub6Egt1vChFgn9AySQkqsdbUmmhz8ss7mQstycTyDTewFhVuQpX9eq9kY2N4kwyUyhWGQGW2CXstRwRZVnisUXsNBAhoxiDdgunP525vymZSE\",\"walletXpubSignature\":\"IHtt9FjI3IPCx4AVNvI9V0kXxmJm1gQAnp31MBEZQflEAYjXQquVrehjWEpa5zl6RUOvju5uaRspS8wpXJ++tMA=\",\"keyXpubSignature\":\"H7mh2eOtPARQp2YYE1BjHaLtF1VjvHYMT+n4GwJr1eEbV2FxPCC2nALwYrBs/c+8Ljwm6hXgkfOfHLFyhv4p7Cc=\"}]}",
+      "descriptorHash": "90fa58f7989d696e00121355609cd1071e7753945f3a7b1246458af659f2eeb8",
+      "derived": [
+        {
+          "typeIndex": 0,
+          "addressIndex": 0,
+          "signers": [
+            "TCyygaR2vZ3h4gumtesmG4jqckg52fqnnc",
+            "TECBSS5N1ospYVfNAejCKEc84dnzcXF8q6",
+            "THiAbe1CHf8DaZtBzP1Uyh3cduvhDDyPN7",
+            "TYqfa3eUpSiKMSw5zFRtjJKkdjesUpS9pG"
+          ],
+          "threshold": 4,
+          "address": "TFYDwwuj2h6CUXVMHKkAzKFThKjiXHeysr"
+        },
+        {
+          "typeIndex": 0,
+          "addressIndex": 1,
+          "signers": [
+            "TMULzm31xCcTuNDtCs5TFtcabwm7Rh2Tod",
+            "TNVjeP64zqAB88sE9g5Pfybdgz6Pd1GHfv",
+            "TTwxxquZViCqHnRAJHg4YpqrVqaDqvpnJ7",
+            "TXam9XzmTrh48DikLHLdm2RFZMME4Ces2G"
+          ],
+          "threshold": 4,
+          "address": "TBXi6b5WjpGNYBxVpp1Wu9HG6X3YmpvWoc"
+        }
+      ],
+      "matchesSharedVector": {
+        "name": "enterpriseDual2of2",
+        "signers": true,
+        "threshold": true,
+        "address": true
+      }
+    },
+    {
+      "name": "tron-wallet_only-2of3 (members A,B,C)",
+      "descriptor": {
+        "v": 1,
+        "orgId": "66f1a0000000000000000064",
+        "vaultId": "66f1a0000000000000000102",
+        "orgIndex": 100,
+        "vaultIndex": 0,
+        "chain": "tron",
+        "signingMode": "wallet_only",
+        "requiredSigners": 2,
+        "members": [
+          {
+            "wkIdentity": "bc1qdgqvq2rcucltn329a0kw0gnf5d5xcyf0jkry2mmlzlju4wj3lkwsqmpv8c",
+            "walletPubKey": "022aee39892a7852dcc1985c2b1cf61aaccab99589cf6f6e9a20b8ee6ff8a4a53f",
+            "keyPubKey": "032d90d01cd58e44ab4354e6b9766e72ebfaf09ea63cd0a1fc2d73d85d0d1b74e1",
+            "xpubWallet": "xpub6Egt1vChFgn9AySQkqsdbUmmhz8ss7mQstycTyDTewFhVuQpX9eq9kY2N4kwyUyhWGQGW2CXstRwRZVnisUXsNBAhoxiDdgunP525vymZSE",
+            "xpubKey": null,
+            "walletXpubSignature": "IE6lhVi4CEFcDIGQY5GpD1RU3Jf771AuyLkBNXrADeHNc66hmPzqAjNkGULlhO8dAe+99YvhcLcoODcQFlnnLdo=",
+            "keyXpubSignature": null
+          },
+          {
+            "wkIdentity": "bc1qu2u8jzh9gck4u4p5v22yzsrxsz2dcqaffjmlfxge9hf7epkkskfqj8lh3t",
+            "walletPubKey": "032d90d01cd58e44ab4354e6b9766e72ebfaf09ea63cd0a1fc2d73d85d0d1b74e1",
+            "keyPubKey": "02e5c09cb259e5d8626e4811c2682ec2e64d11550e9520a90a01b23a92de3a91af",
+            "xpubWallet": "xpub6Dsisqu5WXsG6xo4KctbXbL516DapH9k1GyAr9aKSKmfvoxecps3HyBM44aMfRfztM3jjcHmWHbNW4JModpG7BUnDBMjeVeg7DQqG7yZ5YD",
+            "xpubKey": null,
+            "walletXpubSignature": "IE/lUGZWsePlfaskkj2E5TAkvUrO13jAs1MzVytvbZ0VHM/bIWs320mhAjBXAmYXbCmaVQfobmwCLyVjD+qqiJE=",
+            "keyXpubSignature": null
+          },
+          {
+            "wkIdentity": "bc1qymh8ejqg68k6wrsssvg8a7753656xp2l4rw79xxzyhq64hxdkjaqmfvfw5",
+            "walletPubKey": "024cec9c5d2dcf594d0b99a4d02d79d571f2e82ed0e69bcb4666a89373566f0932",
+            "keyPubKey": "022aee39892a7852dcc1985c2b1cf61aaccab99589cf6f6e9a20b8ee6ff8a4a53f",
+            "xpubWallet": "xpub6EZMHM4C8bThZ5uZFaYXEnqhciHRpLttAmysQqAgapkbVPZ8grZBTNhTPYsqpNHfDGVY27s4strsC2ri6E15miziBrrwhFHGkvodV42TdNC",
+            "xpubKey": null,
+            "walletXpubSignature": "HxWDAMd8SxwXT64CWYEag9wLy9myyzj/24L9+m6GZWgXXL4cumSk3m3xmzzJ/4XWu2Bf/hojjc2lWg7dIdJMFH0=",
+            "keyXpubSignature": null
+          }
+        ]
+      },
+      "canonicalJson": "{\"v\":1,\"orgId\":\"66f1a0000000000000000064\",\"vaultId\":\"66f1a0000000000000000102\",\"orgIndex\":100,\"vaultIndex\":0,\"chain\":\"tron\",\"signingMode\":\"wallet_only\",\"requiredSigners\":2,\"members\":[{\"wkIdentity\":\"bc1qdgqvq2rcucltn329a0kw0gnf5d5xcyf0jkry2mmlzlju4wj3lkwsqmpv8c\",\"walletPubKey\":\"022aee39892a7852dcc1985c2b1cf61aaccab99589cf6f6e9a20b8ee6ff8a4a53f\",\"keyPubKey\":\"032d90d01cd58e44ab4354e6b9766e72ebfaf09ea63cd0a1fc2d73d85d0d1b74e1\",\"xpubWallet\":\"xpub6Egt1vChFgn9AySQkqsdbUmmhz8ss7mQstycTyDTewFhVuQpX9eq9kY2N4kwyUyhWGQGW2CXstRwRZVnisUXsNBAhoxiDdgunP525vymZSE\",\"xpubKey\":null,\"walletXpubSignature\":\"IE6lhVi4CEFcDIGQY5GpD1RU3Jf771AuyLkBNXrADeHNc66hmPzqAjNkGULlhO8dAe+99YvhcLcoODcQFlnnLdo=\",\"keyXpubSignature\":null},{\"wkIdentity\":\"bc1qu2u8jzh9gck4u4p5v22yzsrxsz2dcqaffjmlfxge9hf7epkkskfqj8lh3t\",\"walletPubKey\":\"032d90d01cd58e44ab4354e6b9766e72ebfaf09ea63cd0a1fc2d73d85d0d1b74e1\",\"keyPubKey\":\"02e5c09cb259e5d8626e4811c2682ec2e64d11550e9520a90a01b23a92de3a91af\",\"xpubWallet\":\"xpub6Dsisqu5WXsG6xo4KctbXbL516DapH9k1GyAr9aKSKmfvoxecps3HyBM44aMfRfztM3jjcHmWHbNW4JModpG7BUnDBMjeVeg7DQqG7yZ5YD\",\"xpubKey\":null,\"walletXpubSignature\":\"IE/lUGZWsePlfaskkj2E5TAkvUrO13jAs1MzVytvbZ0VHM/bIWs320mhAjBXAmYXbCmaVQfobmwCLyVjD+qqiJE=\",\"keyXpubSignature\":null},{\"wkIdentity\":\"bc1qymh8ejqg68k6wrsssvg8a7753656xp2l4rw79xxzyhq64hxdkjaqmfvfw5\",\"walletPubKey\":\"024cec9c5d2dcf594d0b99a4d02d79d571f2e82ed0e69bcb4666a89373566f0932\",\"keyPubKey\":\"022aee39892a7852dcc1985c2b1cf61aaccab99589cf6f6e9a20b8ee6ff8a4a53f\",\"xpubWallet\":\"xpub6EZMHM4C8bThZ5uZFaYXEnqhciHRpLttAmysQqAgapkbVPZ8grZBTNhTPYsqpNHfDGVY27s4strsC2ri6E15miziBrrwhFHGkvodV42TdNC\",\"xpubKey\":null,\"walletXpubSignature\":\"HxWDAMd8SxwXT64CWYEag9wLy9myyzj/24L9+m6GZWgXXL4cumSk3m3xmzzJ/4XWu2Bf/hojjc2lWg7dIdJMFH0=\",\"keyXpubSignature\":null}]}",
+      "descriptorHash": "cd5ca3a6842a931eef7465c41e709e8d664bf559be5de4b3ea74cec1119ba900",
+      "derived": [
+        {
+          "typeIndex": 0,
+          "addressIndex": 0,
+          "signers": [
+            "TECBSS5N1ospYVfNAejCKEc84dnzcXF8q6",
+            "THiAbe1CHf8DaZtBzP1Uyh3cduvhDDyPN7",
+            "TYqfa3eUpSiKMSw5zFRtjJKkdjesUpS9pG"
+          ],
+          "threshold": 2,
+          "address": "TEpeXgvKdyvuLPL54ZaavjzKUw9o6CTrGC"
+        },
+        {
+          "typeIndex": 0,
+          "addressIndex": 1,
+          "signers": [
+            "TMULzm31xCcTuNDtCs5TFtcabwm7Rh2Tod",
+            "TNVjeP64zqAB88sE9g5Pfybdgz6Pd1GHfv",
+            "TTwxxquZViCqHnRAJHg4YpqrVqaDqvpnJ7"
+          ],
+          "threshold": 2,
+          "address": "TFCxSuLpWeDTp5Xem5pjC2RbKiRdB2xNnj"
+        }
+      ],
+      "matchesSharedVector": {
+        "name": "enterpriseSingle2of3",
+        "signers": true,
+        "threshold": true,
+        "address": true
+      }
+    },
+    {
+      "name": "tron-key_only-2of2 (members A,B)",
+      "descriptor": {
+        "v": 1,
+        "orgId": "66f1a0000000000000000064",
+        "vaultId": "66f1a0000000000000000101",
+        "orgIndex": 100,
+        "vaultIndex": 0,
+        "chain": "tron",
+        "signingMode": "key_only",
+        "requiredSigners": 2,
+        "members": [
+          {
+            "wkIdentity": "bc1qu2u8jzh9gck4u4p5v22yzsrxsz2dcqaffjmlfxge9hf7epkkskfqj8lh3t",
+            "walletPubKey": "032d90d01cd58e44ab4354e6b9766e72ebfaf09ea63cd0a1fc2d73d85d0d1b74e1",
+            "keyPubKey": "02e5c09cb259e5d8626e4811c2682ec2e64d11550e9520a90a01b23a92de3a91af",
+            "xpubWallet": null,
+            "xpubKey": "xpub6F5NrTTr6c1Kw7K488aShjmsagfnf4SEh2A5zZ6sEQ7GYkHLHA8EbKYAa68Nva2S2Dsmpy7HnJW9E99NSFjFaKopvbmF4pveGRCYBpdwUg9",
+            "walletXpubSignature": null,
+            "keyXpubSignature": "INdSGqGJ+fkG3ZpxYwvESPmhEM1CpJukr6YgyzPtmfEMO4JauwseDf4e5gcqbpgdHvi5YCfEzr+hfnpyZ/sPYwM="
+          },
+          {
+            "wkIdentity": "bc1qymh8ejqg68k6wrsssvg8a7753656xp2l4rw79xxzyhq64hxdkjaqmfvfw5",
+            "walletPubKey": "024cec9c5d2dcf594d0b99a4d02d79d571f2e82ed0e69bcb4666a89373566f0932",
+            "keyPubKey": "022aee39892a7852dcc1985c2b1cf61aaccab99589cf6f6e9a20b8ee6ff8a4a53f",
+            "xpubWallet": null,
+            "xpubKey": "xpub6Egt1vChFgn9AySQkqsdbUmmhz8ss7mQstycTyDTewFhVuQpX9eq9kY2N4kwyUyhWGQGW2CXstRwRZVnisUXsNBAhoxiDdgunP525vymZSE",
+            "walletXpubSignature": null,
+            "keyXpubSignature": "H9ewpon/4B2wXGKkIrexIpMN0iGuwYhN+tvMkyOB4WnadyWucQlI90Ev2nmJK8b1ueXjOFzrQ5fmtf70xb5bADg="
+          }
+        ]
+      },
+      "canonicalJson": "{\"v\":1,\"orgId\":\"66f1a0000000000000000064\",\"vaultId\":\"66f1a0000000000000000101\",\"orgIndex\":100,\"vaultIndex\":0,\"chain\":\"tron\",\"signingMode\":\"key_only\",\"requiredSigners\":2,\"members\":[{\"wkIdentity\":\"bc1qu2u8jzh9gck4u4p5v22yzsrxsz2dcqaffjmlfxge9hf7epkkskfqj8lh3t\",\"walletPubKey\":\"032d90d01cd58e44ab4354e6b9766e72ebfaf09ea63cd0a1fc2d73d85d0d1b74e1\",\"keyPubKey\":\"02e5c09cb259e5d8626e4811c2682ec2e64d11550e9520a90a01b23a92de3a91af\",\"xpubWallet\":null,\"xpubKey\":\"xpub6F5NrTTr6c1Kw7K488aShjmsagfnf4SEh2A5zZ6sEQ7GYkHLHA8EbKYAa68Nva2S2Dsmpy7HnJW9E99NSFjFaKopvbmF4pveGRCYBpdwUg9\",\"walletXpubSignature\":null,\"keyXpubSignature\":\"INdSGqGJ+fkG3ZpxYwvESPmhEM1CpJukr6YgyzPtmfEMO4JauwseDf4e5gcqbpgdHvi5YCfEzr+hfnpyZ/sPYwM=\"},{\"wkIdentity\":\"bc1qymh8ejqg68k6wrsssvg8a7753656xp2l4rw79xxzyhq64hxdkjaqmfvfw5\",\"walletPubKey\":\"024cec9c5d2dcf594d0b99a4d02d79d571f2e82ed0e69bcb4666a89373566f0932\",\"keyPubKey\":\"022aee39892a7852dcc1985c2b1cf61aaccab99589cf6f6e9a20b8ee6ff8a4a53f\",\"xpubWallet\":null,\"xpubKey\":\"xpub6Egt1vChFgn9AySQkqsdbUmmhz8ss7mQstycTyDTewFhVuQpX9eq9kY2N4kwyUyhWGQGW2CXstRwRZVnisUXsNBAhoxiDdgunP525vymZSE\",\"walletXpubSignature\":null,\"keyXpubSignature\":\"H9ewpon/4B2wXGKkIrexIpMN0iGuwYhN+tvMkyOB4WnadyWucQlI90Ev2nmJK8b1ueXjOFzrQ5fmtf70xb5bADg=\"}]}",
+      "descriptorHash": "239a55bad8ce782b1d422fd04ca07fb8b023b1f2e2d178336031fa1cd90d572d",
+      "derived": [
+        {
+          "typeIndex": 0,
+          "addressIndex": 0,
+          "signers": [
+            "TCyygaR2vZ3h4gumtesmG4jqckg52fqnnc",
+            "TECBSS5N1ospYVfNAejCKEc84dnzcXF8q6"
+          ],
+          "threshold": 2,
+          "address": "TKegWpn2UJoiyKzmvW7sdEsA5BcApV2g7R"
+        },
+        {
+          "typeIndex": 0,
+          "addressIndex": 1,
+          "signers": [
+            "TTwxxquZViCqHnRAJHg4YpqrVqaDqvpnJ7",
+            "TXam9XzmTrh48DikLHLdm2RFZMME4Ces2G"
+          ],
+          "threshold": 2,
+          "address": "TVKP7QTeC35gs4116S4v1Yr2RuX2t1DXRB"
+        }
+      ],
+      "matchesSharedVector": null
+    }
+  ]
+}

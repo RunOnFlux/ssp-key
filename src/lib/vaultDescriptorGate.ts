@@ -42,6 +42,7 @@ import {
   vaultSlotsOf,
 } from './vaultPins';
 import type { VaultSolBinding } from './vaultSolanaDecode';
+import type { TronVaultBinding } from './tronVault';
 
 export type VaultDescriptorRefusal =
   | 'missing' // old app: no descriptor at all
@@ -199,6 +200,24 @@ export function evaluateVaultDescriptor(
   const bindingProblem = checkRequestMatchesDescriptor(request, descriptor);
   if (bindingProblem) {
     return { kind: 'refused', code: 'invalid', reason: bindingProblem };
+  }
+  if (chainFamily(descriptor.chain) === 'tron') {
+    // TRON: the vault address is a CREATE2 clone under the factory and
+    // implementation the SDK pins for the network. While they are not
+    // pinned nothing can be derived, so the vault is refused outright —
+    // before any pin prompt (never confirm a vault that cannot be checked).
+    try {
+      deriveVaultAddressAt(descriptor, 0);
+    } catch (error) {
+      return {
+        kind: 'refused',
+        code: 'invalid',
+        reason:
+          error instanceof Error
+            ? error.message
+            : 'the TRON vault cannot be derived',
+      };
+    }
   }
   const pinKey = vaultPinKey(descriptor.orgId, descriptor.vaultId);
   let pinnedHash: string | null;
@@ -546,6 +565,33 @@ export function vaultSolBinding(
     vaultPda: derived.vaultPda,
     members: derived.pubKeys,
     threshold: derived.threshold,
+  };
+}
+
+/**
+ * TRON (VD-4, TRON_FIX_SPEC §1): the vault contract, its signer addresses
+ * and threshold derived from the pinned descriptor at this address index.
+ * The request's `tronOp` must state exactly these (lib/tronVault checks it at
+ * receipt and again at sign time). Throws when the vault cannot be derived
+ * (TronNotLiveError while the SDK pins no deployment).
+ */
+export function vaultTronBinding(
+  descriptor: VaultDescriptor,
+  addressIndex: number,
+): TronVaultBinding {
+  const derived = deriveVaultAddressAt(descriptor, addressIndex);
+  if (
+    derived.family !== 'tron' ||
+    !derived.signers ||
+    derived.threshold === undefined
+  ) {
+    throw new Error('not a TRON vault');
+  }
+  return {
+    vault: derived.address,
+    signers: derived.signers,
+    threshold: derived.threshold,
+    addressIndex,
   };
 }
 
