@@ -12,6 +12,7 @@ import {
 import { blockchains } from '@storage/blockchains';
 import {
   decodeVaultTransaction,
+  labelVaultTexRecipients,
   type VaultDecodedTx,
 } from '../../../lib/transactions';
 import {
@@ -58,7 +59,7 @@ import {
   type TronVaultDecodeState,
 } from '../../../lib/tronVault';
 import { isTronChainLive } from '../../../lib/tron';
-import { getCryptoUsdRate } from '../../../lib/rates';
+import { getCryptoUsdRateForCap, prefetchRates } from '../../../lib/rates';
 import { useSocket } from '../../../hooks/useSocket';
 import type { RecoveryRequestPayload } from '../../../lib/recoveryHandler';
 
@@ -71,6 +72,12 @@ import type { RecoveryRequestPayload } from '../../../lib/recoveryHandler';
  * long as the request state lives. Every chain that arrives from the relay
  * MUST pass this before it is written to state.
  */
+/**
+ * Delay before the vault checks of an incoming signing request run: long
+ * enough for the approval screen and its spinner to be drawn first.
+ */
+const VAULT_CHECK_DEFER_MS = 50;
+
 export const isSupportedChain = (chain: unknown): chain is keyof cryptos =>
   typeof chain === 'string' &&
   Object.prototype.hasOwnProperty.call(blockchains, chain);
@@ -85,6 +92,8 @@ export interface RelayActionEnvelope {
   chain?: unknown;
   path?: unknown;
   utxos?: unknown;
+  /** 'tx' only: the recipient as entered in SSP Wallet (Zcash TEX). */
+  receiver?: unknown;
 }
 
 /**
@@ -112,7 +121,13 @@ export type KeyRelayAction = (typeof KEY_RELAY_ACTIONS)[number];
  * pending-request setters; tests wire them to spies.
  */
 export interface RelayActionHandlers {
-  onTx: (payload: string, chain: string, path: string, utxos: utxo[]) => void;
+  onTx: (
+    payload: string,
+    chain: string,
+    path: string,
+    utxos: utxo[],
+    receiver?: string,
+  ) => void;
   onPublicNoncesRequest: (chain: string) => void;
   onEvmSigningRequest: (data: evmSigningRequest) => void;
   onWkSigningRequest: (data: wkSigningRequest) => void;
@@ -192,6 +207,9 @@ export const routeRelayAction = (
         asActionString(envelope.path),
         // relay-supplied; shape is validated downstream when the tx is signed
         Array.isArray(envelope.utxos) ? (envelope.utxos as utxo[]) : [],
+        // the recipient as entered in SSP Wallet; only ever shown once it
+        // matches an output (applyZcashTexReceiver)
+        typeof envelope.receiver === 'string' ? envelope.receiver : undefined,
       );
       return true;
     }
@@ -322,6 +340,8 @@ export function usePendingRequests(
   const [activeChain, setActiveChain] = useState<keyof cryptos>(identityChain);
   const [txPath, setTxPath] = useState('');
   const [txUtxos, setTxUtxos] = useState<utxo[]>([]);
+  // Recipient as entered in SSP Wallet ('' when the request carries none).
+  const [txReceiver, setTxReceiver] = useState('');
   const [syncReq, setSyncReq] = useState('');
   const [publicNoncesReq, setPublicNoncesReq] = useState('');
   const [evmSigningData, setEvmSigningData] =
@@ -406,6 +426,7 @@ export function usePendingRequests(
     chain: string,
     path: string,
     utxos: utxo[] = [],
+    receiver?: string,
   ) => {
     if (!isSupportedChain(chain)) {
       rejectUnsupportedChain('tx', chain);
@@ -420,10 +441,15 @@ export function usePendingRequests(
       onUnsupportedChain?.('tx', chain);
       return;
     }
+    // Warm the USD rates while the approval screen mounts and decodes.
+    prefetchRates();
     setActiveChain(chain);
     if (utxos) {
       setTxUtxos(utxos);
     }
+    // Always replaced, so a hint never outlives the request it came with
+    // (QR and manual input carry none).
+    setTxReceiver(receiver ?? '');
     setRawTx(rawTransaction);
     setTxPath(path);
   };
@@ -521,11 +547,6 @@ export function usePendingRequests(
     // (first sight → pin confirmation; refused → blocked with the reason);
     // the descriptor is part of the request digest, so the sign action signs
     // only the request — and the vault — that was confirmed on screen.
-    const verdict: VaultDescriptorVerdict = evaluateVaultDescriptor(
-      data,
-      ownVault(),
-    );
-    publishVaultVerdict('vaultsign', requestDigest, verdict);
     setVaultSigningData(data);
     // Every incoming request must start from a clean decode state — never
     // render a stale sol verdict or stale decoded values from a previous
@@ -536,205 +557,246 @@ export function usePendingRequests(
     setDecodedVaultTx(null);
     setSolDecodeState(null);
     setTronDecodeState(null);
-    if (verdict.kind === 'refused') {
-      console.log('[Vault Signing] Vault descriptor refused:', verdict.code);
-      setDecodedVaultTx(failed(verdict.reason));
-      return;
-    }
-    const vaultDescriptor = verdict.descriptor;
-    let vaultAddressIndex: number;
-    try {
-      vaultAddressIndex = primaryAddressIndex(data.inputDetails);
-    } catch {
-      setDecodedVaultTx(failed('invalid address index'));
-      return;
-    }
-    // Decode independently for trustless verification. Every branch ends in
-    // a bound decoded view: either a successful decode, or one carrying the
-    // error that blocks approval.
-    const chain = data.chain as keyof cryptos;
-    const chainType = blockchains[chain].chainType;
-    if (chainType === 'evm') {
-      if (data.signMessage !== undefined) {
-        // Vault MESSAGE signing: rawUnsignedTx is the EIP-191 digest of the
-        // displayed text. Check the binding now so a mismatch is visible
-        // (and blocking) before the user approves; the sign action re-checks.
-        // VD-4: every Schnorr signer key is a key of the pinned vault.
-        const signerProblem = checkVaultEvmAccount(
-          vaultDescriptor,
-          vaultAddressIndex,
-          undefined,
-          data.allSignerKeys,
-        );
-        setDecodedVaultTx(
-          signerProblem
-            ? failed(signerProblem)
-            : messageDigestMatches(data.signMessage, data.rawUnsignedTx)
-              ? bind({ sender: '', recipients: [], fee: '0' })
-              : failed('The message digest does not match the message shown'),
-        );
-      } else if (data.evmUserOp) {
-        // EVM: rawUnsignedTx is a hash, decode from evmUserOp instead —
-        // after the call-safety rules, and only if the hash is the hash of
-        // this very operation (computed with this device's EntryPoint and
-        // chainId).
-        const safety = checkVaultEvmUserOp(data.evmUserOp);
-        if (!safety.ok) {
-          setDecodedVaultTx(failed(safety.reason));
-        } else {
-          const decoded = decodeVaultTransaction(
-            JSON.stringify({ userOpRequest: safety.userOp }),
-            chain,
-          );
-          if (
-            !decoded.error &&
-            !userOpHashMatches(safety.userOp, chain, data.rawUnsignedTx)
-          ) {
-            decoded.error =
-              'The operation hash does not match the operation shown';
-          }
-          // VD-4: the sender is the vault account derived from the pinned
-          // descriptor at this address index.
-          const accountProblem = checkVaultEvmAccount(
+    // The vault checks below are synchronous and heavy on large vaults
+    // (every M-of-N key combination), so the screen opens first with its
+    // "Verifying vault…" state and the checks run once it has drawn. Nothing
+    // can be approved until they publish the verdict and the decoded view; a
+    // newer request (or a cleared one) discards this run.
+    const verifyIngestedVaultRequest = () => {
+      const verdict: VaultDescriptorVerdict = evaluateVaultDescriptor(
+        data,
+        ownVault(),
+      );
+      publishVaultVerdict('vaultsign', requestDigest, verdict);
+      if (verdict.kind === 'refused') {
+        console.log('[Vault Signing] Vault descriptor refused:', verdict.code);
+        setDecodedVaultTx(failed(verdict.reason));
+        return;
+      }
+      const vaultDescriptor = verdict.descriptor;
+      let vaultAddressIndex: number;
+      try {
+        vaultAddressIndex = primaryAddressIndex(data.inputDetails);
+      } catch {
+        setDecodedVaultTx(failed('invalid address index'));
+        return;
+      }
+      // Decode independently for trustless verification. Every branch ends in
+      // a bound decoded view: either a successful decode, or one carrying the
+      // error that blocks approval.
+      const chain = data.chain as keyof cryptos;
+      const chainType = blockchains[chain].chainType;
+      if (chainType === 'evm') {
+        if (data.signMessage !== undefined) {
+          // Vault MESSAGE signing: rawUnsignedTx is the EIP-191 digest of the
+          // displayed text. Check the binding now so a mismatch is visible
+          // (and blocking) before the user approves; the sign action re-checks.
+          // VD-4: every Schnorr signer key is a key of the pinned vault.
+          const signerProblem = checkVaultEvmAccount(
             vaultDescriptor,
             vaultAddressIndex,
-            safety.userOp.sender,
+            undefined,
             data.allSignerKeys,
           );
-          if (!decoded.error && accountProblem) {
-            decoded.error = accountProblem;
+          setDecodedVaultTx(
+            signerProblem
+              ? failed(signerProblem)
+              : messageDigestMatches(data.signMessage, data.rawUnsignedTx)
+                ? bind({ sender: '', recipients: [], fee: '0' })
+                : failed('The message digest does not match the message shown'),
+          );
+        } else if (data.evmUserOp) {
+          // EVM: rawUnsignedTx is a hash, decode from evmUserOp instead —
+          // after the call-safety rules, and only if the hash is the hash of
+          // this very operation (computed with this device's EntryPoint and
+          // chainId).
+          const safety = checkVaultEvmUserOp(data.evmUserOp);
+          if (!safety.ok) {
+            setDecodedVaultTx(failed(safety.reason));
+          } else {
+            const decoded = decodeVaultTransaction(
+              JSON.stringify({ userOpRequest: safety.userOp }),
+              chain,
+            );
+            if (
+              !decoded.error &&
+              !userOpHashMatches(safety.userOp, chain, data.rawUnsignedTx)
+            ) {
+              decoded.error =
+                'The operation hash does not match the operation shown';
+            }
+            // VD-4: the sender is the vault account derived from the pinned
+            // descriptor at this address index.
+            const accountProblem = checkVaultEvmAccount(
+              vaultDescriptor,
+              vaultAddressIndex,
+              safety.userOp.sender,
+              data.allSignerKeys,
+            );
+            if (!decoded.error && accountProblem) {
+              decoded.error = accountProblem;
+            }
+            setDecodedVaultTx(bind(decoded));
           }
-          setDecodedVaultTx(bind(decoded));
+        } else {
+          setDecodedVaultTx(
+            failed('The request carries no operation to verify'),
+          );
         }
-      } else {
-        setDecodedVaultTx(failed('The request carries no operation to verify'));
-      }
-    } else if (chainType === 'sol') {
-      // Solana: trustlessly decode the raw base64 bundle bytes and
-      // compare against the relay-supplied payload (shared helper —
-      // used by the socket effect and the pull-to-refresh path). Any
-      // verdict other than a complete verification blocks approval in
-      // VaultSignRequest. Setters are seq-guarded so a decode that
-      // resolves after a newer request arrived is discarded.
-      // VD-4: the bytes must act on the multisig + vault PDA derived from
-      // the pinned descriptor (its member set replaces any relay-supplied
-      // solMembers / solThreshold).
-      let vaultBinding: VaultSolBinding;
-      try {
-        vaultBinding = vaultSolBinding(vaultDescriptor, vaultAddressIndex);
-      } catch (error) {
-        setDecodedVaultTx(
-          failed(
-            error instanceof Error
-              ? error.message
-              : 'could not derive the vault address',
-          ),
-        );
-        return;
-      }
-      void applyVaultSolDecode(
-        data,
-        (tx) => {
-          if (solDecodeSeqRef.current === decodeSeq) {
-            setDecodedVaultTx(bind(tx));
-          }
-        },
-        (state) => {
-          if (solDecodeSeqRef.current === decodeSeq) {
-            setSolDecodeState(state);
-          }
-        },
-        { requestDigest, vaultBinding },
-      );
-    } else if (chainType === 'tron') {
-      // TRON: rawUnsignedTx is the Op digest — recompute it from tronOp,
-      // re-derive the vault from its signers/threshold and decode the Op
-      // under the enterprise policy (lib/tronVault.ts). Never the utxolib
-      // path below. Offline except for the TRX/USD rate behind the fee
-      // cap; seq-guarded like the sol decode; the decoded view is bound to
-      // this request (CHN-5).
-      // VD-4: the Op must come from the vault the pinned descriptor
-      // derives at this address index (signers, threshold, address). A
-      // vault that cannot be derived (TRON not live) blocks approval.
-      let tronBinding: TronVaultBinding;
-      try {
-        tronBinding = vaultTronBinding(vaultDescriptor, vaultAddressIndex);
-      } catch (error) {
-        const reason =
-          error instanceof Error ? error.message : 'not a TRON vault';
-        setDecodedVaultTx(failed(reason));
-        setTronDecodeState({ status: 'failed', reasons: [reason] });
-        return;
-      }
-      void applyVaultTronDecode(
-        data,
-        (tx) => {
-          if (solDecodeSeqRef.current === decodeSeq) {
-            setDecodedVaultTx(bind(tx));
-          }
-        },
-        (state) => {
-          if (solDecodeSeqRef.current === decodeSeq) {
-            setTronDecodeState(state);
-          }
-        },
-        getCryptoUsdRate,
-        tronBinding,
-      );
-    } else {
-      // UTXO: decode from raw TX hex, pass first input scripts for sender derivation
-      const inputs = Array.isArray(data.inputDetails) ? data.inputDetails : [];
-      const inputAmounts = inputs.map(
-        (inp: { amount?: string }) => inp.amount || '0',
-      );
-      const firstInput = inputs[0] as
-        | { witnessScript?: string; redeemScript?: string }
-        | undefined;
-      const decoded = decodeVaultTransaction(
-        data.rawUnsignedTx,
-        chain,
-        inputAmounts,
-        firstInput,
-      );
-      // VD-4: every input spends a vault address derived from the pinned
-      // descriptor; change is only an output back to the vault; every other
-      // output is a recipient and is shown.
-      const utxoCheck = checkVaultUtxoTransaction(
-        vaultDescriptor,
-        data.rawUnsignedTx,
-        data.inputDetails,
-      );
-      if (!utxoCheck.ok) {
-        decoded.error = decoded.error ?? utxoCheck.reason;
-      } else if (!decoded.error) {
-        decoded.sender = utxoCheck.sender;
-        decoded.recipients = utxoCheck.recipients;
-      }
-      if (decoded.error || !utxoCheck.ok) {
-        setDecodedVaultTx(bind(decoded));
-        return;
-      }
-      // The relay's input amounts make the fee: on DOGE/RVN each one is
-      // checked against its hash-verified previous transaction, and the fee
-      // is capped on every chain. Until that resolves nothing is shown as
-      // decoded, so approval stays disabled; a newer request discards it.
-      void verifyVaultUtxoAmounts(
-        chain,
-        data.rawUnsignedTx,
-        data.inputDetails,
-        utxoCheck.inputs,
-      ).then((amountCheck) => {
-        if (solDecodeSeqRef.current !== decodeSeq) {
+      } else if (chainType === 'sol') {
+        // Solana: trustlessly decode the raw base64 bundle bytes and
+        // compare against the relay-supplied payload (shared helper —
+        // used by the socket effect and the pull-to-refresh path). Any
+        // verdict other than a complete verification blocks approval in
+        // VaultSignRequest. Setters are seq-guarded so a decode that
+        // resolves after a newer request arrived is discarded.
+        // VD-4: the bytes must act on the multisig + vault PDA derived from
+        // the pinned descriptor (its member set replaces any relay-supplied
+        // solMembers / solThreshold).
+        let vaultBinding: VaultSolBinding;
+        try {
+          vaultBinding = vaultSolBinding(vaultDescriptor, vaultAddressIndex);
+        } catch (error) {
+          setDecodedVaultTx(
+            failed(
+              error instanceof Error
+                ? error.message
+                : 'could not derive the vault address',
+            ),
+          );
           return;
         }
-        if (amountCheck.ok) {
-          decoded.fee = amountCheck.fee;
-        } else {
-          decoded.error = amountCheck.reason;
+        void applyVaultSolDecode(
+          data,
+          (tx) => {
+            if (solDecodeSeqRef.current === decodeSeq) {
+              setDecodedVaultTx(bind(tx));
+            }
+          },
+          (state) => {
+            if (solDecodeSeqRef.current === decodeSeq) {
+              setSolDecodeState(state);
+            }
+          },
+          { requestDigest, vaultBinding },
+        );
+      } else if (chainType === 'tron') {
+        // TRON: rawUnsignedTx is the Op digest — recompute it from tronOp,
+        // re-derive the vault from its signers/threshold and decode the Op
+        // under the enterprise policy (lib/tronVault.ts). Never the utxolib
+        // path below. Offline except for the TRX/USD rate behind the fee
+        // cap; seq-guarded like the sol decode; the decoded view is bound to
+        // this request (CHN-5).
+        // VD-4: the Op must come from the vault the pinned descriptor
+        // derives at this address index (signers, threshold, address). A
+        // vault that cannot be derived (TRON not live) blocks approval.
+        let tronBinding: TronVaultBinding;
+        try {
+          tronBinding = vaultTronBinding(vaultDescriptor, vaultAddressIndex);
+        } catch (error) {
+          const reason =
+            error instanceof Error ? error.message : 'not a TRON vault';
+          setDecodedVaultTx(failed(reason));
+          setTronDecodeState({ status: 'failed', reasons: [reason] });
+          return;
         }
-        setDecodedVaultTx(bind(decoded));
-      });
-    }
+        void applyVaultTronDecode(
+          data,
+          (tx) => {
+            if (solDecodeSeqRef.current === decodeSeq) {
+              setDecodedVaultTx(bind(tx));
+            }
+          },
+          (state) => {
+            if (solDecodeSeqRef.current === decodeSeq) {
+              setTronDecodeState(state);
+            }
+          },
+          // fee-cap rate: the verdict never waits long for the relay
+          getCryptoUsdRateForCap,
+          tronBinding,
+        );
+      } else {
+        // UTXO: decode from raw TX hex, pass first input scripts for sender derivation
+        const inputs = Array.isArray(data.inputDetails)
+          ? data.inputDetails
+          : [];
+        const inputAmounts = inputs.map(
+          (inp: { amount?: string }) => inp.amount || '0',
+        );
+        const firstInput = inputs[0] as
+          | { witnessScript?: string; redeemScript?: string }
+          | undefined;
+        const decoded = decodeVaultTransaction(
+          data.rawUnsignedTx,
+          chain,
+          inputAmounts,
+          firstInput,
+        );
+        // VD-4: every input spends a vault address derived from the pinned
+        // descriptor; change is only an output back to the vault; every other
+        // output is a recipient and is shown.
+        const utxoCheck = checkVaultUtxoTransaction(
+          vaultDescriptor,
+          data.rawUnsignedTx,
+          data.inputDetails,
+        );
+        if (!utxoCheck.ok) {
+          decoded.error = decoded.error ?? utxoCheck.reason;
+        } else if (!decoded.error) {
+          decoded.sender = utxoCheck.sender;
+          // ZIP 320: outputs paying a TEX recipient the proposal names are
+          // shown as that tex1… address; a TEX recipient no output pays blocks.
+          const tex = labelVaultTexRecipients(
+            utxoCheck.recipients,
+            data.recipients,
+            chain,
+          );
+          decoded.recipients = tex.recipients;
+          if (tex.error) {
+            decoded.error = tex.error;
+          }
+        }
+        if (decoded.error || !utxoCheck.ok) {
+          setDecodedVaultTx(bind(decoded));
+          return;
+        }
+        // The relay's input amounts make the fee: on DOGE/RVN each one is
+        // checked against its hash-verified previous transaction, and the fee
+        // is capped on every chain. Until that resolves nothing is shown as
+        // decoded, so approval stays disabled; a newer request discards it.
+        void verifyVaultUtxoAmounts(
+          chain,
+          data.rawUnsignedTx,
+          data.inputDetails,
+          utxoCheck.inputs,
+        ).then((amountCheck) => {
+          if (solDecodeSeqRef.current !== decodeSeq) {
+            return;
+          }
+          if (amountCheck.ok) {
+            decoded.fee = amountCheck.fee;
+          } else {
+            decoded.error = amountCheck.reason;
+          }
+          setDecodedVaultTx(bind(decoded));
+        });
+      }
+    };
+
+    setTimeout(() => {
+      if (solDecodeSeqRef.current !== decodeSeq) {
+        return;
+      }
+      try {
+        verifyIngestedVaultRequest();
+      } catch (error) {
+        console.log('[Vault Signing] Verification failed:', error);
+        if (solDecodeSeqRef.current === decodeSeq) {
+          setDecodedVaultTx(failed('could not verify this request'));
+        }
+      }
+    }, VAULT_CHECK_DEFER_MS);
   };
 
   // Flux node start requests: every ingestion path (socket effect below and
@@ -789,7 +851,13 @@ export function usePendingRequests(
 
   useEffect(() => {
     if (newTx.rawTx) {
-      handleTxRequest(newTx.rawTx, newTx.chain, newTx.path, newTx.utxos);
+      handleTxRequest(
+        newTx.rawTx,
+        newTx.chain,
+        newTx.path,
+        newTx.utxos,
+        newTx.receiver,
+      );
       clearTx?.();
     }
   }, [newTx.rawTx]);
@@ -883,6 +951,7 @@ export function usePendingRequests(
     setActiveChain,
     txPath,
     setTxPath,
+    txReceiver,
     txUtxos,
     setTxUtxos,
     syncReq,

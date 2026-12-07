@@ -1,5 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { getCryptoUsdRate } from '../../src/lib/rates';
 import TransactionRequest from '../../src/components/TransactionRequest/TransactionRequest';
 import { decodeTransactionForApproval } from '../../src/lib/transactions';
 
@@ -28,6 +29,9 @@ jest.mock('react-native-keychain', () => ({
 
 jest.mock('../../src/lib/transactions', () => ({
   decodeTransactionForApproval: jest.fn(),
+  // the real ZIP 320 check: it must leave a TRON decode exactly as it is
+  applyZcashTexReceiver: jest.requireActual('../../src/lib/transactions')
+    .applyZcashTexReceiver,
 }));
 
 jest.mock('../../src/lib/rates', () => ({
@@ -96,7 +100,13 @@ jest.mock('../../src/components/request', () => {
   return {
     RequestHeader: (props: { identity?: string }) =>
       leaf('sender', props.identity),
-    ActionCard: (props: { action: string }) => leaf('action', props.action),
+    ActionCard: (props: { action: string; fiat?: string }) =>
+      ReactLib.createElement(
+        ReactLib.Fragment,
+        null,
+        leaf('action', props.action),
+        leaf('fiat', props.fiat),
+      ),
     RecipientCard: (props: { address: string }) =>
       leaf('recipient', props.address),
     FeeRow: (props: { fee: string }) => leaf('fee', props.fee),
@@ -129,13 +139,17 @@ const decodeMock = decodeTransactionForApproval as jest.MockedFunction<
 
 const RAW = '{"format":"ssp-tron-op","version":1}';
 
-const renderTron = (actionStatus: jest.Mock = jest.fn()) =>
+const renderTron = (
+  actionStatus: jest.Mock = jest.fn(),
+  receiverHint?: string,
+) =>
   render(
     <TransactionRequest
       rawTx={RAW}
       chain="tron"
       utxos={[]}
       path="0-3"
+      receiverHint={receiverHint}
       activityStatus={false}
       actionStatus={actionStatus}
     />,
@@ -214,11 +228,17 @@ describe('TransactionRequest (tron)', () => {
     decodeMock.mockResolvedValue(decoded());
     renderTron();
     await settle();
-    expect(decodeMock).toHaveBeenCalledWith(RAW, 'tron', {
-      xpubWallet: 'XPUB_WALLET',
-      xpubKey: 'XPUB_KEY',
-      path: '0-3',
-    });
+    expect(decodeMock).toHaveBeenCalledWith(
+      RAW,
+      'tron',
+      {
+        xpubWallet: 'XPUB_WALLET',
+        xpubKey: 'XPUB_KEY',
+        path: '0-3',
+      },
+      {},
+      expect.any(Function), // approval progress listener
+    );
     expect(screen.getByTestId('tron-details')).toHaveTextContent('25');
     // the on-device Op view replaces the generic recipient / fee rows
     expect(screen.queryByTestId('recipient')).toBeNull();
@@ -324,5 +344,113 @@ describe('TransactionRequest (tron)', () => {
     // balance again and refuses before broadcasting when it is still short
     approveThroughAuth();
     expect(actionStatus).toHaveBeenCalledWith(true, APPROVED);
+  });
+
+  // Master shows a wallet-entered Zcash TEX recipient and refuses when no
+  // output pays it. A TRON request never has one; whatever `receiver` the
+  // relay attaches must change nothing about a TRON approval.
+  it.each([
+    ['a TRON address', 'TGjtodRV2nm6tQd9hsxiecLNN9QmhhVbbD'],
+    ['a Zcash TEX address', 'tex1s2rt77ggv6q989lr49rkgzmh5slsksa9khdgte'],
+    ['garbage', 'not-an-address'],
+  ])(
+    'a receiver hint (%s) leaves the TRON approval untouched',
+    async (_n, hint) => {
+      decodeMock.mockResolvedValue(decoded());
+      const actionStatus = jest.fn();
+      renderTron(actionStatus, hint);
+      await settle();
+      expect(screen.queryByTestId('risk')).toBeNull();
+      expect(screen.getByTestId('tron-details')).toHaveTextContent('25');
+      approveThroughAuth();
+      expect(actionStatus).toHaveBeenCalledWith(true, APPROVED);
+    },
+  );
+
+  describe('fiat estimate while the USD rate is still loading', () => {
+    const rateMock = getCryptoUsdRate as jest.MockedFunction<
+      typeof getCryptoUsdRate
+    >;
+    afterEach(() => rateMock.mockImplementation(() => Promise.resolve(0)));
+    const trxOnly = () =>
+      decoded({
+        amount: '12',
+        tokenSymbol: 'TRX',
+        token: undefined,
+        tron: view({
+          calls: [
+            {
+              index: 0,
+              kind: 'trxTransfer' as const,
+              to: 'TGjtodRV2nm6tQd9hsxiecLNN9QmhhVbbD',
+              amount: '12',
+              amountBaseUnits: '12000000',
+              symbol: 'TRX',
+              decimals: 6,
+              unknownToken: false,
+              toVault: false,
+            },
+          ],
+        }),
+      });
+
+    it('a single TRX transfer shows the placeholder, then its estimate', async () => {
+      let resolveRate: (rate: number) => void = () => undefined;
+      rateMock.mockImplementation(
+        () => new Promise<number>((resolve) => (resolveRate = resolve)),
+      );
+      decodeMock.mockResolvedValue(trxOnly());
+      renderTron();
+      await settle();
+      expect(screen.getByTestId('fiat')).toHaveTextContent(
+        'home:usd_rate_loading',
+      );
+      await act(async () => {
+        resolveRate(0.25);
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId('fiat')).toHaveTextContent('home:approx_usd');
+    });
+
+    it('a TRC-10 transfer or a batch never waits for an estimate it will not get', async () => {
+      rateMock.mockImplementation(() => new Promise<number>(() => undefined));
+      const trc10 = {
+        index: 0,
+        kind: 'trc10Transfer' as const,
+        to: 'TGjtodRV2nm6tQd9hsxiecLNN9QmhhVbbD',
+        amount: '5000000',
+        amountBaseUnits: '5000000',
+        symbol: null,
+        decimals: null,
+        token: '1002000',
+        unknownToken: true,
+        toVault: false,
+      };
+      // no TRC-20 contract in `token`: only the TRON rule can suppress it
+      decodeMock.mockResolvedValue(
+        decoded({
+          amount: '5000000',
+          tokenSymbol: '',
+          token: undefined,
+          tron: view({ calls: [trc10] }),
+        }),
+      );
+      const first = renderTron();
+      await settle();
+      expect(screen.getByTestId('fiat')).toHaveTextContent('');
+      first.unmount();
+      const batch = trxOnly();
+      decodeMock.mockResolvedValue({
+        ...batch,
+        recipientCount: 2,
+        tron: {
+          ...batch.tron,
+          calls: [batch.tron.calls[0], { ...batch.tron.calls[0], index: 1 }],
+        },
+      });
+      renderTron();
+      await settle();
+      expect(screen.getByTestId('fiat')).toHaveTextContent('');
+    });
   });
 });

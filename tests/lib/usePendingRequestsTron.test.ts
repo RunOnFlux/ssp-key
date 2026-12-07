@@ -34,10 +34,14 @@ const mockDecodeVaultTransaction = jest.fn();
 jest.mock('../../src/lib/transactions', () => ({
   decodeVaultTransaction: (...args: unknown[]) =>
     mockDecodeVaultTransaction(...args),
+  // Zcash TEX labelling of UTXO vault recipients (never reached for TRON)
+  labelVaultTexRecipients: (recipients: unknown) => ({ recipients }),
 }));
 
 jest.mock('../../src/lib/rates', () => ({
   getCryptoUsdRate: jest.fn(() => Promise.resolve(0)),
+  getCryptoUsdRateForCap: jest.fn(() => Promise.resolve(0)),
+  prefetchRates: jest.fn(),
 }));
 
 // The REAL vault descriptor gate runs here (no mock): the requests carry real
@@ -62,7 +66,11 @@ import {
   setSspWalletKeyInternalIdentity,
   setSspWalletKeyInternalIdentityPubKey,
 } from '../../src/store/ssp';
-import { resetAllVaultPins } from '../../src/lib/vaultPins';
+import {
+  clearVaultVerdict,
+  readLatestVaultVerdict,
+  resetAllVaultPins,
+} from '../../src/lib/vaultPins';
 import {
   TRON_VECTORS,
   VECTOR_FEE_COLLECTOR,
@@ -139,14 +147,19 @@ describe('usePendingRequests (tron)', () => {
       ...over,
     } as unknown as vaultSigningRequest;
   };
+  // The vault checks run deferred, after the "Verifying vault…" screen has
+  // drawn (VAULT_CHECK_DEFER_MS in the hook): wait well past that, then let
+  // the async TRON decode settle.
+  const settleVaultChecks = () =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, 150));
+    });
   const ingest = async (request: vaultSigningRequest) => {
     const hook = renderHook(() => usePendingRequests('btc'));
     act(() => {
       hook.result.current.ingestVaultSigningRequest(request, 'label');
     });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
+    await settleVaultChecks();
     return hook.result;
   };
 
@@ -161,6 +174,136 @@ describe('usePendingRequests (tron)', () => {
     });
     afterEach(() => {
       mockLive = false;
+    });
+
+    describe('deferred vault checks ("Verifying vault…")', () => {
+      const rates = require('../../src/lib/rates') as {
+        getCryptoUsdRateForCap: jest.Mock;
+      };
+      beforeEach(() => clearVaultVerdict('vaultsign'));
+      afterEach(() =>
+        rates.getCryptoUsdRateForCap.mockImplementation(() =>
+          Promise.resolve(0),
+        ),
+      );
+
+      it('nothing is verified, published or approvable before the checks run', async () => {
+        mockLive = true;
+        const hook = renderHook(() => usePendingRequests('btc'));
+        act(() => {
+          hook.result.current.ingestVaultSigningRequest(
+            vaultRequest(D.signers, D.threshold),
+            'label',
+          );
+        });
+        // the screen shows the request in its verifying state …
+        expect(hook.result.current.vaultSigningData).not.toBeNull();
+        expect(hook.result.current.decodedVaultTx).toBeNull();
+        expect(hook.result.current.tronDecodeState).toBeNull();
+        expect(readLatestVaultVerdict('vaultsign')).toBeUndefined();
+        // … until the deferred checks publish the verdict and the TRON decode
+        await settleVaultChecks();
+        expect(readLatestVaultVerdict('vaultsign')).toMatchObject({
+          kind: 'needs_pin',
+        });
+        expect(hook.result.current.tronDecodeState?.status).toBe('ok');
+      });
+
+      it('a newer request before the checks run discards the older TRON run', async () => {
+        mockLive = true;
+        const forged = T.buildConfig(
+          [D.signers[0], T.addressFromBytes20(new Uint8Array(20).fill(0x77))],
+          1,
+        );
+        const genuine = vaultRequest(D.signers, D.threshold);
+        const hook = renderHook(() => usePendingRequests('btc'));
+        act(() => {
+          hook.result.current.ingestVaultSigningRequest(
+            vaultRequest(forged.signers, forged.threshold),
+            'label',
+          );
+          hook.result.current.ingestVaultSigningRequest(genuine, 'label');
+        });
+        await settleVaultChecks();
+        // only the newer (genuine) request was ever verified
+        expect(hook.result.current.tronDecodeState).toEqual(
+          expect.objectContaining({
+            status: 'ok',
+            digest: genuine.rawUnsignedTx,
+          }),
+        );
+        expect(hook.result.current.decodedVaultTx?.error).toBeUndefined();
+      });
+
+      it('a request cleared before the checks run is never verified', async () => {
+        mockLive = true;
+        const hook = renderHook(() => usePendingRequests('btc'));
+        act(() => {
+          hook.result.current.ingestVaultSigningRequest(
+            vaultRequest(D.signers, D.threshold),
+            'label',
+          );
+          hook.result.current.clearVaultSigningState();
+        });
+        await settleVaultChecks();
+        expect(hook.result.current.vaultSigningData).toBeNull();
+        expect(hook.result.current.decodedVaultTx).toBeNull();
+        expect(hook.result.current.tronDecodeState).toBeNull();
+        expect(readLatestVaultVerdict('vaultsign')).toBeUndefined();
+      });
+
+      it('a TRON decode still waiting for its rate is discarded once the request is cleared or replaced', async () => {
+        mockLive = true;
+        let releaseRate: (rate: number) => void = () => undefined;
+        rates.getCryptoUsdRateForCap.mockImplementationOnce(
+          () => new Promise<number>((resolve) => (releaseRate = resolve)),
+        );
+        const hook = renderHook(() => usePendingRequests('btc'));
+        act(() => {
+          hook.result.current.ingestVaultSigningRequest(
+            vaultRequest(D.signers, D.threshold),
+            'label',
+          );
+        });
+        // the deferred checks ran; the TRON decode waits for the rate
+        await settleVaultChecks();
+        expect(readLatestVaultVerdict('vaultsign')).toBeDefined();
+        expect(hook.result.current.tronDecodeState).toBeNull();
+        act(() => {
+          hook.result.current.clearVaultSigningState();
+        });
+        await act(async () => {
+          releaseRate(0.25);
+          await new Promise((r) => setTimeout(r, 0));
+        });
+        // the late verdict of the cleared request never lands
+        expect(hook.result.current.tronDecodeState).toBeNull();
+        expect(hook.result.current.decodedVaultTx).toBeNull();
+      });
+
+      it('the TRON decode state of an earlier request is reset as soon as a new request arrives', async () => {
+        mockLive = true;
+        const hook = renderHook(() => usePendingRequests('btc'));
+        act(() => {
+          hook.result.current.ingestVaultSigningRequest(
+            vaultRequest(D.signers, D.threshold),
+            'label',
+          );
+        });
+        await settleVaultChecks();
+        expect(hook.result.current.tronDecodeState?.status).toBe('ok');
+        act(() => {
+          hook.result.current.ingestVaultSigningRequest(
+            vaultRequest(D.signers, 1),
+            'label',
+          );
+        });
+        // reset at once, together with the decoded view, before any check
+        expect(hook.result.current.tronDecodeState).toBeNull();
+        expect(hook.result.current.decodedVaultTx).toBeNull();
+        await settleVaultChecks();
+        expect(hook.result.current.tronDecodeState?.status).toBe('failed');
+      });
     });
 
     it('NOT LIVE: the vault is refused at the descriptor gate, approval stays blocked', async () => {

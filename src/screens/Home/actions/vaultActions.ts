@@ -53,12 +53,18 @@ import {
   type OwnVaultIdentity,
 } from '../../../lib/vaultDescriptorGate';
 import { verifyVaultUtxoAmounts } from '../../../lib/vaultUtxoAmounts';
+import { fastUtxoSigner } from '../../../lib/fastSecp256k1';
+import {
+  assertChainTxVersion,
+  assertTransparentOnly,
+  setZip244PrevoutsIfNeeded,
+} from '../../../lib/consumerUtxo';
 import {
   signTronVaultRequest,
   verifyTronVaultRequest,
 } from '../../../lib/tronVault';
 import { tronNetwork, tronNowSeconds } from '../../../lib/tron';
-import { getCryptoUsdRate } from '../../../lib/rates';
+import { getCryptoUsdRateForCap } from '../../../lib/rates';
 import { cryptos, publicPrivateNonce } from '../../../types';
 import type { HomeActionContext } from './types';
 
@@ -619,7 +625,9 @@ export const handleVaultSignAction = async (
     // for TRON. A pin confirmed on screen is saved right before signing
     // (VD-3).
     if (blockchainConfig.chainType === 'tron') {
-      const trxUsdRate = await getCryptoUsdRate(vaultSigningData.chain);
+      // Fee-cap rate: never holds the signature for more than a moment (a
+      // missing rate leaves the 300 TRX hard cap alone).
+      const trxUsdRate = await getCryptoUsdRateForCap(vaultSigningData.chain);
       // VD-4: the vault, signers and threshold the pinned descriptor derives
       // at this address index (this device's own xpub was verified above).
       // signTronVaultRequest refuses a tronOp that states anything else.
@@ -1041,6 +1049,9 @@ export const handleVaultSignAction = async (
 
       // Parse wallet-signed TX into TransactionBuilder
       const signedTx = utxolib.Transaction.fromHex(walletSignedHex, network);
+      // No shielded parts (v4 or v5), and ZEC must be v5 since NU7.
+      assertTransparentOnly(signedTx);
+      assertChainTxVersion(signedTx, vaultChain);
       const txb = utxolib.TransactionBuilder.fromTransaction(signedTx, network);
 
       // TRUSTLESS BINDING (parity with the Solana vault path): the approval UI
@@ -1094,6 +1105,19 @@ export const handleVaultSignAction = async (
         );
       }
 
+      // ZEC v5 (ZIP 244): every signature commits to the value and
+      // scriptPubKey of EVERY input. Values are the amounts verified above;
+      // scripts are the vault scriptPubKeys re-derived from the pinned
+      // descriptor (never the relay's). utxo-lib's sign() also refuses an
+      // input whose own P2SH script differs from these.
+      setZip244PrevoutsIfNeeded(
+        txb,
+        amountCheck.amounts,
+        utxoCheck.inputs.map((derived) =>
+          Buffer.from(derived.scriptPubKey, 'hex'),
+        ),
+      );
+
       // Every check passed: save a pin confirmed on screen, then sign.
       commitPinBeforeSigning();
 
@@ -1111,7 +1135,10 @@ export const handleVaultSignAction = async (
           keyPubKey = signingKeypair.pubKey;
         }
 
-        const keyPair = utxolib.ECPair.fromWIF(signingKeypair.privKey, network);
+        // noble-backed signer (same RFC 6979 low-S signatures, much faster).
+        const keyPair = fastUtxoSigner(
+          utxolib.ECPair.fromWIF(signingKeypair.privKey, network),
+        );
 
         // Scripts re-derived from the pinned descriptor (VD-4), equal to the
         // relay's inputDetails by the check above.

@@ -4,8 +4,10 @@ import { decodeFunctionData, erc20Abi } from 'viem';
 import * as abi from '@runonflux/aa-schnorr-multisig-sdk/dist/abi';
 import { toCashAddress } from 'bchaddrjs';
 import { getLibId } from './wallet';
+import { texToTransparentAddress, transparentToTexAddress } from './zcashTex';
 import { fetchRawTransactionHex, fetchUtxos } from './constructTx';
-import { getCryptoUsdRate } from './rates';
+import { getCryptoUsdRateForCap } from './rates';
+import type { ApprovalProgressListener } from './approvalProgress';
 import { assertEvmCallSafe, hasEvmCalldata } from './consumerGuards';
 import { verifyConsumerUtxoTransaction } from './consumerUtxo';
 import type { ConsumerKeyMaterial, ConsumerUtxoDeps } from './consumerUtxo';
@@ -41,6 +43,12 @@ import { blockchains } from '@storage/blockchains';
 export interface VaultDecodedRecipient {
   address: string;
   amount: string; // base units (satoshis / wei)
+  /**
+   * Zcash TEX (ZIP 320): `address` is the `tex1…` address the proposal names
+   * and this is the `t1…` address of the output it was matched to (same key
+   * hash). See labelVaultTexRecipients.
+   */
+  transparentAddress?: string;
 }
 
 export interface VaultDecodedTx {
@@ -334,12 +342,27 @@ export interface ApprovalRecipient {
   ata?: string;
   /** Solana SPL: the ATA was derived from the wallet-supplied owner. */
   ownerVerified?: boolean;
+  /**
+   * Zcash TEX (ZIP 320): `address` is the `tex1…` address the user entered
+   * and this is the `t1…` address of the output it was matched to (same key
+   * hash). See applyZcashTexReceiver.
+   */
+  transparentAddress?: string;
 }
 
 export type ApprovalWarning =
   | 'spl_owner_unverified'
   | 'unknown_token'
   | 'contract_call_with_value';
+
+/** UTXO: where the coins go (human-readable). sent + change + fee = inputTotal. */
+export interface UtxoBreakdown {
+  inputCount: number;
+  inputTotal: string;
+  sent: string;
+  change: string;
+  fee: string;
+}
 
 interface tokenInfo {
   sender: string;
@@ -354,6 +377,13 @@ interface tokenInfo {
   recipientCount?: number;
   /** Every non-change destination with its own amount (UTXO / Solana). */
   recipients?: ApprovalRecipient[];
+  /** UTXO: every output pays the sender's own verified address. */
+  selfTransfer?: boolean;
+  /**
+   * UTXO: where the coins go, for the Advanced section (human-readable).
+   * sent + change + fee = inputTotal.
+   */
+  utxoBreakdown?: UtxoBreakdown;
   /** EVM: native value sent along with a contract call (human-readable). */
   nativeValue?: string;
   warnings?: ApprovalWarning[];
@@ -472,7 +502,8 @@ function toHumanAmount(base: string | BigNumber, decimals: number): string {
 export const consumerUtxoDeps: ConsumerUtxoDeps = {
   fetchOwnUtxos: (address, chain) => fetchUtxos(address, chain, 2),
   fetchRawTransaction: (txid, chain) => fetchRawTransactionHex(txid, chain),
-  getUsdRate: (chain) => getCryptoUsdRate(chain),
+  // Fee-cap rate: never holds the approval for more than a moment.
+  getUsdRate: (chain) => getCryptoUsdRateForCap(chain),
 };
 
 /**
@@ -481,13 +512,15 @@ export const consumerUtxoDeps: ConsumerUtxoDeps = {
  * Every chain is verified against the key's own key material (see
  * consumerUtxo / consumerSolana / consumerEvm). Anything that cannot be
  * verified returns the 'decodingError' sentinels (plus `error`), which the
- * approval screen renders as a blocking error.
+ * approval screen renders as a blocking error. `onProgress` reports what
+ * the check is doing, for display under the loading state.
  */
 export async function decodeTransactionForApproval(
   rawTx: string,
   chain: keyof cryptos,
   ctx?: ConsumerDecodeContext,
   deps: Partial<ConsumerUtxoDeps> = {},
+  onProgress?: ApprovalProgressListener,
 ): Promise<tokenInfo> {
   const resolvedDeps: ConsumerUtxoDeps = {
     ...consumerUtxoDeps,
@@ -499,6 +532,7 @@ export async function decodeTransactionForApproval(
     }
     const chainType = blockchains[chain].chainType;
     if (chainType === 'tron') {
+      onProgress?.({ step: 'checking_operation' });
       // Never falls through to utxolib: the vault, signers and threshold are
       // derived here from the pair's xpubs + path (TRON_SSP_CONTRACT.md §5).
       return await decodeTRONTransactionForApproval(rawTx, chain, {
@@ -514,24 +548,30 @@ export async function decodeTransactionForApproval(
       });
     }
     if (chainType === 'evm') {
+      onProgress?.({ step: 'checking_operation' });
+      // The rate (fee cap's USD ceiling) is fetched while the operation is
+      // verified and decoded, not before.
+      const usdRatePromise = resolvedDeps.getUsdRate(chain).catch(() => 0);
       verifyConsumerEvmRequest(rawTx, chain, ctx);
-      // Item 7: the operation's maximum gas cost is capped like UTXO/Solana.
-      const usdRate = await resolvedDeps.getUsdRate(chain).catch(() => 0);
-      assertConsumerEvmFeeWithinCap(rawTx, chain, usdRate);
       const decoded = await decodeEVMTransactionForApproval(rawTx, chain);
+      onProgress?.({ step: 'checking_fee' });
+      // Item 7: the operation's maximum gas cost is capped like UTXO/Solana.
+      assertConsumerEvmFeeWithinCap(rawTx, chain, await usdRatePromise);
       if (decoded.amount === 'decodingError') {
         throw new Error(decoded.error ?? 'Could not decode the operation');
       }
       return decoded;
     }
     if (chainType === 'sol') {
+      onProgress?.({ step: 'checking_operation' });
+      const usdRatePromise = resolvedDeps.getUsdRate(chain).catch(() => 0);
       const payload = parseConsumerSolanaPayload(rawTx);
       const leaves = resolveConsumerSolanaLeaves(
         ctx.xpubWallet,
         ctx.xpubKey,
         ctx.path,
       );
-      const usdRate = await resolvedDeps.getUsdRate(chain).catch(() => 0);
+      const usdRate = await usdRatePromise;
       const decoded = await decodeConsumerSolanaTransaction(
         chain,
         payload,
@@ -566,6 +606,7 @@ export async function decodeTransactionForApproval(
       chain,
       ctx,
       resolvedDeps,
+      onProgress,
     );
     const decimals = blockchains[chain].decimals;
     const recipients: ApprovalRecipient[] = verified.recipients.map((r) => ({
@@ -577,15 +618,34 @@ export async function decodeTransactionForApproval(
       new BigNumber(0),
     );
     // A transaction whose only outputs return to the derived address is a
-    // self-transfer: show the sender as the destination, never a guess.
+    // self-transfer: the payment and the change pay the same script, so they
+    // cannot be told apart by address. The wallet always writes the payment
+    // first, so the first output is the amount (as before 2.2.0) and the
+    // rest is shown as change. Every output is the key's own verified
+    // address, so no choice here moves funds anywhere else.
     const selfTransfer = recipients.length === 0;
+    const sent = selfTransfer
+      ? new BigNumber(verified.selfOutputs[0] ?? '0')
+      : recipientTotal;
+    const change = new BigNumber(verified.change).minus(
+      selfTransfer ? sent : 0,
+    );
+    const inputTotal = verified.inputs.reduce(
+      (sum, input) => sum.plus(input.satoshis),
+      new BigNumber(0),
+    );
     return {
       sender: verified.sender,
       receiver: selfTransfer ? verified.sender : recipients[0].address,
-      amount: toHumanAmount(
-        selfTransfer ? verified.change : recipientTotal,
-        decimals,
-      ),
+      amount: toHumanAmount(sent, decimals),
+      selfTransfer,
+      utxoBreakdown: {
+        inputCount: verified.inputs.length,
+        inputTotal: toHumanAmount(inputTotal, decimals),
+        sent: toHumanAmount(sent, decimals),
+        change: toHumanAmount(change, decimals),
+        fee: toHumanAmount(verified.fee, decimals),
+      },
       fee: toHumanAmount(verified.fee, decimals),
       tokenSymbol: blockchains[chain].symbol,
       recipientCount: recipients.length,
@@ -611,6 +671,145 @@ export async function decodeTransactionForApproval(
         : {}),
     };
   }
+}
+
+/**
+ * The transparent P2PKH addresses (`t1…`) whose key hash one of the Zcash TEX
+ * addresses among `addresses` encodes. Addresses that are not TEX for this
+ * chain are left out. Only used to pick outputs: what is shown for a picked
+ * output is encoded from the output itself (texDisplay).
+ */
+function texRequestedOutputs(
+  addresses: string[],
+  chain: keyof cryptos,
+): Set<string> {
+  const result = new Set<string>();
+  const libid = blockchains[chain]?.libid;
+  if (!libid) {
+    return result;
+  }
+  for (const address of addresses) {
+    const transparent = texToTransparentAddress(address, libid);
+    if (transparent) {
+      result.add(transparent);
+    }
+  }
+  return result;
+}
+
+/**
+ * Show a decoded output as its TEX address when `requested` names it. The
+ * `tex1…` text is encoded on this device from the output's own key hash, so
+ * the request only decides the format, never the address shown.
+ */
+function texDisplay<T extends { address: string }>(
+  output: T,
+  requested: Set<string>,
+  chain: keyof cryptos,
+): T & { transparentAddress?: string } {
+  if (!requested.has(output.address)) {
+    return output;
+  }
+  const tex = transparentToTexAddress(
+    output.address,
+    blockchains[chain]?.libid ?? '',
+  );
+  return tex
+    ? { ...output, address: tex, transparentAddress: output.address }
+    : output;
+}
+
+const TEX_NOT_PAID =
+  'The TEX recipient shown in SSP Wallet is not paid by this transaction';
+
+/**
+ * ZIP 320: show a Zcash TEX recipient the way the user entered it.
+ *
+ * `hint` is the request's optional `receiver`: the recipient as SSP Wallet
+ * says the user entered it. Only a TEX address for this chain is acted on. The
+ * transaction pays its key hash as an ordinary P2PKH output, which the decode
+ * names in `t1…` form; that output is then shown as its `tex1…` address,
+ * encoded here from the output's key hash (the hint only picks the format),
+ * with the `t1…` form kept in `transparentAddress`.
+ *
+ * A TEX hint that no output pays means the wallet showed the user another
+ * recipient than the one it built: the request is refused. No hint, any other
+ * address type and an already failed decode leave `info` as it is.
+ */
+export function applyZcashTexReceiver(
+  info: tokenInfo,
+  chain: keyof cryptos,
+  hint?: string,
+): tokenInfo {
+  if (!hint || info.error || info.receiver === 'decodingError') {
+    return info;
+  }
+  const requested = texRequestedOutputs([hint], chain);
+  if (requested.size === 0) {
+    return info;
+  }
+  const recipients = info.recipients ?? [];
+  if (!recipients.some((r) => requested.has(r.address))) {
+    const failed = decodingErrorInfo(chain, new Error(TEX_NOT_PAID));
+    return {
+      sender: failed.sender,
+      receiver: failed.receiver,
+      amount: failed.amount,
+      fee: failed.fee,
+      tokenSymbol: failed.tokenSymbol,
+      error: failed.error,
+    };
+  }
+  const shown = recipients.map((r) => texDisplay(r, requested, chain));
+  const receiverIndex = recipients.findIndex(
+    (r) => r.address === info.receiver,
+  );
+  return {
+    ...info,
+    receiver: receiverIndex >= 0 ? shown[receiverIndex].address : info.receiver,
+    recipients: shown,
+  };
+}
+
+/**
+ * ZIP 320 for vault requests: the request's `recipients` (the proposal as the
+ * enterprise app stored it) may name Zcash TEX addresses. Each decoded output
+ * whose key hash one of them encodes is shown as its `tex1…` address, encoded
+ * here from the output's key hash, with its `t1…` form kept in
+ * `transparentAddress`. The request's recipients change
+ * nothing else on screen. A TEX recipient that no output pays is an error, as
+ * the transaction then pays someone other than the proposal names.
+ */
+export function labelVaultTexRecipients(
+  recipients: VaultDecodedRecipient[],
+  requestRecipients: unknown,
+  chain: keyof cryptos,
+): { recipients: VaultDecodedRecipient[]; error?: string } {
+  if (!Array.isArray(requestRecipients)) {
+    return { recipients };
+  }
+  const named = requestRecipients
+    .map((r: unknown) =>
+      r && typeof r === 'object' ? (r as { address?: unknown }).address : null,
+    )
+    .filter((a): a is string => typeof a === 'string');
+  const requested = texRequestedOutputs(named, chain);
+  if (requested.size === 0) {
+    return { recipients };
+  }
+  const paid = new Set(recipients.map((r) => r.address));
+  for (const transparent of requested) {
+    if (!paid.has(transparent)) {
+      return {
+        recipients,
+        error:
+          'The TEX recipient named by the proposal is not paid by this transaction',
+      };
+    }
+  }
+  return {
+    recipients: recipients.map((r) => texDisplay(r, requested, chain)),
+  };
 }
 
 interface output {

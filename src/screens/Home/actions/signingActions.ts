@@ -16,6 +16,8 @@ import {
   selectPublicNonce,
   cosignAndBroadcastSOLTransaction,
   RelayAuthUnavailableError,
+  BroadcastRejectedError,
+  PublicNoncesMismatchError,
   cosignAndBroadcastTRON,
   TronBroadcastUnknownError,
   TronRelayRefusedError,
@@ -23,6 +25,7 @@ import {
   TronSelfPayNonceUsedError,
   TronSelfPayPendingError,
 } from '../../../lib/constructTx';
+import { isPublicNoncesMismatchError } from '../../../lib/publicNoncesHelp';
 import {
   TRON_SELF_PAY_MIN_BALANCE_SUN,
   TRX_DECIMALS,
@@ -45,7 +48,7 @@ import {
   checkWkSigningRequest,
   deriveIdentityPubKeyFromXpub,
 } from '../../../lib/wkMessage';
-import { getCryptoUsdRate } from '../../../lib/rates';
+import { getCryptoUsdRateForCap } from '../../../lib/rates';
 import {
   buildEip191Preimage,
   parseConsumerDerivationPath,
@@ -223,6 +226,7 @@ export const approveTransaction = async (
     setTxPath,
     setTxUtxos,
     setTxid,
+    setPublicNoncesHelp,
   } = ctx;
   try {
     console.log('tx request');
@@ -294,7 +298,7 @@ export const approveTransaction = async (
       assertConsumerEvmFeeWithinCap(
         rawTransaction,
         chain,
-        await getCryptoUsdRate(chain).catch(() => 0),
+        await getCryptoUsdRateForCap(chain).catch(() => 0),
       );
       // C-4: the same call-safety rules the approval screen applied.
       const decodedEvm = await decodeEVMTransactionForApproval(
@@ -446,7 +450,7 @@ export const approveTransaction = async (
         xpubKeyDecrypted,
         derivationPath,
       );
-      const usdRate = await getCryptoUsdRate(chain);
+      const usdRate = await getCryptoUsdRateForCap(chain);
       ttxid = await cosignAndBroadcastSOLTransaction({
         chain,
         payload,
@@ -497,12 +501,21 @@ export const approveTransaction = async (
     }
     setTxid(ttxid);
   } catch (error) {
+    // Out-of-sync public nonces: explain what happened and how to fix it
+    // instead of a bare toast (nothing was signed, funds are untouched).
+    if (isPublicNoncesMismatchError(error)) {
+      console.log(error);
+      setPublicNoncesHelp(error.reason);
+      return;
+    }
     const txErrMsg =
       error instanceof RelayAuthUnavailableError
         ? t('home:err_relay_auth_unavailable')
-        : error instanceof Error
-          ? error.message
-          : t('home:err_tx_failed');
+        : error instanceof BroadcastRejectedError
+          ? t('home:err_broadcast_rejected', { reason: error.reason })
+          : error instanceof Error
+            ? error.message
+            : t('home:err_tx_failed');
     displayMessage('error', txErrMsg);
     console.log(error);
   } finally {
@@ -656,6 +669,7 @@ export const handleSignEVMAction = async (ctx: HomeActionContext) => {
     setEvmSigningData,
     evmSigningRequest,
     clearEvmSigningRequest,
+    setPublicNoncesHelp,
   } = ctx;
   // Handle both socket-received and scanned/manual EVM signing requests requests
   if (!evmSigningData) return;
@@ -768,7 +782,9 @@ export const handleSignEVMAction = async (ctx: HomeActionContext) => {
     console.log('[EVM Signing] nonce matched:', !!noncesToUse);
 
     if (!noncesToUse) {
-      throw new Error('Nonces not found');
+      throw new PublicNoncesMismatchError(
+        pubNonces.length ? 'mismatch' : 'missing',
+      );
     }
 
     // crucial delete nonce from publicNonces - same as normal transactions
@@ -863,7 +879,11 @@ export const handleSignEVMAction = async (ctx: HomeActionContext) => {
     xprivKeyDecrypted = '';
     pwForEncryption = '';
     console.error('[EVM Signing] Error handling request:', error);
-    displayMessage('error', t('home:err_invalid_request'));
+    if (isPublicNoncesMismatchError(error)) {
+      setPublicNoncesHelp(error.reason);
+    } else {
+      displayMessage('error', t('home:err_invalid_request'));
+    }
   } finally {
     xprivKeyDecrypted = '';
     pwForEncryption = '';

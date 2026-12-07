@@ -18,8 +18,10 @@ import {
 import { backends } from '@storage/backends';
 import { blockchains } from '@storage/blockchains';
 import { getLibId } from './wallet';
+import { fastUtxoSigner } from './fastSecp256k1';
 import {
   inspectConsumerUtxoTransaction,
+  setZip244PrevoutsIfNeeded,
   verifyWalletPartialSignatures,
 } from './consumerUtxo';
 import type { VerifiedConsumerUtxoTx } from './consumerUtxo';
@@ -285,11 +287,18 @@ export function signTransaction(
       }
       return new BigNumber(known.satoshis).toNumber();
     });
+    // ZEC v5 (ZIP 244): the key's signatures commit to the value and
+    // scriptPubKey of every input. Both come from the key itself: the
+    // verified values and the derived 2-of-2 every input was bound to above.
+    setZip244PrevoutsIfNeeded(
+      txb,
+      values,
+      values.map(() => scripts.scriptPubKey),
+    );
     verifyWalletPartialSignatures(txb, chain, scripts, values);
-    const keyPair = utxolib.ECPair.fromWIF(privateKey, network) as {
-      sign: (hash: Buffer) => Buffer;
-      getPublicKeyBuffer: () => Buffer;
-    };
+    // noble-backed signer: same RFC 6979 low-S signatures as utxo-lib's
+    // own, without the slow pure-JS curve fallback.
+    const keyPair = fastUtxoSigner(utxolib.ECPair.fromWIF(privateKey, network));
     if (!keyPair.getPublicKeyBuffer().equals(scripts.keyPubKey)) {
       throw new Error('Signing key does not belong to this address');
     }
@@ -312,6 +321,54 @@ export function signTransaction(
   }
 }
 
+/**
+ * The backend answered a broadcast with an error. `reason` is the node's
+ * reject string: insight (Flux) returns it as the 4xx body, e.g.
+ * "64: bad-txns-too-many-sigops. Code:-26"; blockbook as `{ error }`.
+ * Nothing was broadcast.
+ */
+export class BroadcastRejectedError extends Error {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(`Transaction rejected by the network: ${reason}`);
+    this.name = 'BroadcastRejectedError';
+    this.reason = reason;
+  }
+}
+
+const BROADCAST_REASON_MAX = 200;
+
+/**
+ * The node's reject reason from a failed broadcast, or null when there is
+ * none worth showing (no response, a 5xx or proxy page, an empty body).
+ */
+export function getBroadcastRejectReason(error: unknown): string | null {
+  if (!axios.isAxiosError(error) || !error.response) return null;
+  const { status, data } = error.response;
+  if (status < 400 || status >= 500) return null;
+  let reason = '';
+  if (typeof data === 'string') {
+    reason = data;
+  } else if (data && typeof data === 'object') {
+    const inner: unknown = (data as { error?: unknown }).error;
+    if (typeof inner === 'string') {
+      reason = inner;
+    } else if (
+      inner &&
+      typeof inner === 'object' &&
+      typeof (inner as { message?: unknown }).message === 'string'
+    ) {
+      reason = (inner as { message: string }).message;
+    }
+  }
+  reason = reason.replace(/\s+/g, ' ').trim();
+  if (!reason || /<(!doctype|html)/i.test(reason)) return null;
+  return reason.length > BROADCAST_REASON_MAX
+    ? `${reason.slice(0, BROADCAST_REASON_MAX)}…`
+    : reason;
+}
+
 export async function broadcastTx(
   txHex: string,
   chain: keyof cryptos,
@@ -331,7 +388,31 @@ export async function broadcastTx(
     }
   } catch (error) {
     console.log(error);
+    // Show the node's reason instead of axios' "status code 400".
+    const reason = getBroadcastRejectReason(error);
+    if (reason) {
+      throw new BroadcastRejectedError(reason);
+    }
     throw error;
+  }
+}
+
+/**
+ * The wallet built this EVM user operation around public nonces this SSP Key
+ * does not hold (`mismatch`), or this Key holds none at all (`missing`).
+ * Signing is refused either way; the cure is a public-nonce sync started from
+ * SSP Wallet. The Home actions turn this into an explanatory dialog.
+ */
+export class PublicNoncesMismatchError extends Error {
+  readonly reason: 'missing' | 'mismatch';
+  constructor(reason: 'missing' | 'mismatch') {
+    super(
+      reason === 'missing'
+        ? 'SSP Key Public nonces are missing'
+        : 'SSP Key Public nonces do not match',
+    );
+    this.name = 'PublicNoncesMismatchError';
+    this.reason = reason;
   }
 }
 
@@ -348,7 +429,7 @@ export function selectPublicNonce(
   // here restore public nonce
   const txPublicNonces = multiSigUserOp._getPublicNonces();
   if (!publicNonces || !publicNonces.length) {
-    throw new Error('SSP Key Public nonces are missing');
+    throw new PublicNoncesMismatchError('missing');
   }
   let nonceToUse;
   for (let i = 0; i < txPublicNonces.length; i += 1) {
@@ -364,7 +445,7 @@ export function selectPublicNonce(
   }
 
   if (!nonceToUse) {
-    throw new Error('SSP Key Public nonces do not match');
+    throw new PublicNoncesMismatchError('mismatch');
   }
   return nonceToUse;
 }

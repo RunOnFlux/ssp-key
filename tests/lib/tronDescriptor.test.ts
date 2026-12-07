@@ -19,11 +19,17 @@ import { createMMKV } from 'react-native-mmkv';
 let mockLive = true;
 // factory + implementation pinned, sponsor / fee collector still null
 let mockHalfPinned = false;
+// another deployment (other factory) of a live network
+let mockOtherFactory: string | null = null;
 jest.mock('../../src/lib/tron', () => {
   const actual = jest.requireActual('../../src/lib/tron');
   return {
     ...actual,
     tronNetwork: (chain: string) => {
+      if (mockOtherFactory !== null) {
+        const full = require('./tronFixtures').VECTOR_NETWORK;
+        return { ...full, factory: mockOtherFactory };
+      }
       if (mockHalfPinned) {
         const full = require('./tronFixtures').VECTOR_NETWORK;
         return { ...full, sponsor: null, feeCollector: null };
@@ -146,6 +152,7 @@ function tronRequest(
 beforeEach(() => {
   mockLive = true;
   mockHalfPinned = false;
+  mockOtherFactory = null;
   createMMKV().clearAll();
   resetAllVaultPins();
 });
@@ -799,5 +806,40 @@ describe('single-device TRON descriptors with the unused side present (backend s
       ),
     ).toMatchObject({ ok: true });
     expect(deriveVaultAddress(junkUnused, 0, 0).address).toBe(E.address);
+  });
+});
+
+/**
+ * SSP Key 2.3.0 caches EVM vault addresses per session. TRON derivation is
+ * not cached: every call re-reads the network pins, so a not-live answer is
+ * never remembered as a result, a cached result can never outlive a pin
+ * change, and the signer list the TRON binding needs is always the freshly
+ * derived one.
+ */
+describe('TRON vault derivation is never served from a cache', () => {
+  it('not live → live → not live: each call follows the pins of that moment', () => {
+    mockLive = false;
+    expect(() => deriveVaultAddress(DUAL.descriptor, 0, 0)).toThrow(/not live/);
+    mockLive = true;
+    const live = deriveVaultAddress(DUAL.descriptor, 0, 0);
+    expect(live.address).toBe(TRON_VECTORS.enterpriseDual2of2.address);
+    expect(vaultTronBinding(DUAL.descriptor, 0).signers).toEqual(
+      TRON_VECTORS.enterpriseDual2of2.signers,
+    );
+    mockLive = false;
+    expect(() => deriveVaultAddress(DUAL.descriptor, 0, 0)).toThrow(/not live/);
+    expect(() => vaultTronBinding(DUAL.descriptor, 0)).toThrow(/not live/);
+  });
+
+  it('another factory pin derives another vault (no stale address)', () => {
+    const before = deriveVaultAddress(DUAL.descriptor, 0, 0).address;
+    mockOtherFactory = T.addressFromBytes20(new Uint8Array(20).fill(0x42));
+    const after = deriveVaultAddress(DUAL.descriptor, 0, 0);
+    expect(after.address).not.toBe(before);
+    // same signers and threshold: only the deployment changed
+    expect(after.signers).toEqual(TRON_VECTORS.enterpriseDual2of2.signers);
+    expect(after.threshold).toBe(4);
+    mockOtherFactory = null;
+    expect(deriveVaultAddress(DUAL.descriptor, 0, 0).address).toBe(before);
   });
 });

@@ -139,6 +139,9 @@ function Home({ navigation }: Props) {
   const { Gutters, Layout, Colors } = useTheme();
   const [isMenuModalOpen, setIsMenuModalOpen] = useState(false);
   const [publicNoncesShared, setPublicNoncesShared] = useState(false);
+  const [publicNoncesHelp, setPublicNoncesHelp] = useState<
+    'missing' | 'mismatch' | null
+  >(null);
   const [pNonces, setPNonces] = useState('');
   const [txid, setTxid] = useState('');
   const [syncSuccessOpen, setSyncSuccessOpen] = useState(false);
@@ -185,6 +188,7 @@ function Home({ navigation }: Props) {
     setActiveChain,
     txPath,
     setTxPath,
+    txReceiver,
     txUtxos,
     setTxUtxos,
     syncReq,
@@ -932,6 +936,7 @@ function Home({ navigation }: Props) {
     setTxid,
     setPNonces,
     setPublicNoncesShared,
+    setPublicNoncesHelp,
     setSyncSuccessOpen,
     setEvmSigningSignature,
     setActivityStatus,
@@ -1871,6 +1876,7 @@ function Home({ navigation }: Props) {
             submittingTransaction={submittingTransaction}
             rawTx={rawTx}
             txPath={txPath}
+            txReceiver={txReceiver}
             xpubWallet={xpubWallet}
             xpubKey={xpubKey}
             activeChain={activeChain}
@@ -1894,6 +1900,8 @@ function Home({ navigation }: Props) {
             handlePublicNoncesSharedModalAction={
               handlePublicNoncesSharedModalAction
             }
+            publicNoncesHelp={publicNoncesHelp}
+            handlePublicNoncesHelpClose={() => setPublicNoncesHelp(null)}
             evmSigningData={evmSigningData}
             handleEvmSigningRequestAction={handleEvmSigningRequestAction}
             evmSigningSignature={evmSigningSignature}

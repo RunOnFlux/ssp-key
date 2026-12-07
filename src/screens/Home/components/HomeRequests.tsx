@@ -5,6 +5,7 @@ import ChainSyncRequest from '../../../components/ChainSyncRequest/ChainSyncRequ
 import PublicNoncesRequest from '../../../components/PublicNoncesRequest/PublicNoncesRequest';
 import RecoveryRequest from '../../../components/RecoveryRequest/RecoveryRequest';
 import PublicNoncesSuccess from '../../../components/PublicNoncesSuccess/PublicNoncesSuccess';
+import PublicNoncesOutOfSync from '../../../components/PublicNoncesOutOfSync/PublicNoncesOutOfSync';
 import EvmSigningRequest from '../../../components/EvmSigningRequest/EvmSigningRequest';
 import EvmSigningSuccess from '../../../components/EvmSigningSuccess/EvmSigningSuccess';
 import WkSigningRequest from '../../../components/WkSigningRequest/WkSigningRequest';
@@ -51,6 +52,8 @@ const HomeRequests = (props: {
   rawTx: string;
   /** Derivation path (`typeIndex-addressIndex`) of the pending tx request. */
   txPath: string;
+  /** Recipient as entered in SSP Wallet ('' when the request has none). */
+  txReceiver: string;
   xpubWallet: string;
   xpubKey: string;
   activeChain: keyof cryptos;
@@ -73,6 +76,8 @@ const HomeRequests = (props: {
   publicNoncesShared: boolean;
   pNonces: string;
   handlePublicNoncesSharedModalAction: () => void;
+  publicNoncesHelp: 'missing' | 'mismatch' | null;
+  handlePublicNoncesHelpClose: () => void;
   evmSigningData: evmSigningRequest | null;
   handleEvmSigningRequestAction: (status: boolean) => Promise<void>;
   evmSigningSignature: string | null;
@@ -104,6 +109,7 @@ const HomeRequests = (props: {
     submittingTransaction,
     rawTx,
     txPath,
+    txReceiver,
     xpubWallet,
     xpubKey,
     activeChain,
@@ -123,6 +129,8 @@ const HomeRequests = (props: {
     publicNoncesShared,
     pNonces,
     handlePublicNoncesSharedModalAction,
+    publicNoncesHelp,
+    handlePublicNoncesHelpClose,
     evmSigningData,
     handleEvmSigningRequestAction,
     evmSigningSignature,
@@ -167,6 +175,7 @@ const HomeRequests = (props: {
           path={txPath}
           chain={activeChain}
           utxos={txUtxos}
+          receiverHint={txReceiver || undefined}
           activityStatus={activityStatus}
           actionStatus={handleTransactionRequestAction}
         />
@@ -203,6 +212,12 @@ const HomeRequests = (props: {
         <PublicNoncesSuccess
           actionStatus={handlePublicNoncesSharedModalAction}
           nonces={pNonces}
+        />
+      )}
+      {publicNoncesHelp && (
+        <PublicNoncesOutOfSync
+          reason={publicNoncesHelp}
+          actionStatus={handlePublicNoncesHelpClose}
         />
       )}
       {evmSigningData && (

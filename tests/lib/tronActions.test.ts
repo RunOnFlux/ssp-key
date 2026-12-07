@@ -43,6 +43,8 @@ jest.mock('@storage/ssp', () => ({
 
 jest.mock('../../src/lib/rates', () => ({
   getCryptoUsdRate: jest.fn(() => Promise.resolve(0)),
+  getCryptoUsdRateForCap: jest.fn(() => Promise.resolve(0)),
+  prefetchRates: jest.fn(),
 }));
 
 // The pinned SDK table has no deployment yet: the actions resolve the

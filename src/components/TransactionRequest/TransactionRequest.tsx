@@ -13,16 +13,21 @@ import Toast from 'react-native-toast-message';
 import BigNumber from 'bignumber.js';
 import Authentication from '../Authentication/Authentication';
 import { useAppSelector, useTheme } from '../../hooks';
-import { decodeTransactionForApproval } from '../../lib/transactions';
+import {
+  applyZcashTexReceiver,
+  decodeTransactionForApproval,
+} from '../../lib/transactions';
 import type {
   ApprovalRecipient,
   ApprovalWarning,
+  UtxoBreakdown,
 } from '../../lib/transactions';
 import { loadConsumerKeyMaterial } from '../../lib/consumerKeys';
 import { decodeErc20Calldata } from '../../lib/calldataDecode';
 import { truncateAddress } from '../../lib/addressDisplay';
 import type { TronApprovedSummary, TronOpView } from '../../lib/tron';
 import { getCryptoUsdRate, formatUsdAmount } from '../../lib/rates';
+import type { ApprovalProgress } from '../../lib/approvalProgress';
 import { cryptos, utxo } from '../../types';
 
 import { blockchains } from '@storage/blockchains';
@@ -66,6 +71,12 @@ const TransactionRequest = (props: {
   /** Request derivation path `typeIndex-addressIndex`. */
   path?: string;
   utxos: utxo[];
+  /**
+   * The recipient as the user entered it in SSP Wallet. Only a Zcash TEX
+   * address is used: it is shown instead of the `t1…` output it encodes, and
+   * a TEX address that no output pays blocks approval (applyZcashTexReceiver).
+   */
+  receiverHint?: string;
   activityStatus: boolean;
   // TRON approvals hand back exactly what was displayed; the signing path
   // refuses unless its own re-verification yields the identical digest.
@@ -88,6 +99,10 @@ const TransactionRequest = (props: {
   const [txData, setTxData] = useState('');
   const [fee, setFee] = useState('');
   const [usdRate, setUsdRate] = useState(0);
+  // True until this payload's USD rate fetch settles (shown as a placeholder).
+  const [usdRateLoading, setUsdRateLoading] = useState(false);
+  // What the decode is doing right now, shown under the loading state.
+  const [progress, setProgress] = useState<ApprovalProgress | null>(null);
   // Starts true and only ever goes false for a decode that is still current:
   // no payload has been read yet, so there is nothing safe to display or
   // approve (fail closed — a component mounted without a rawTx stays here).
@@ -98,6 +113,10 @@ const TransactionRequest = (props: {
   const [warnings, setWarnings] = useState<ApprovalWarning[]>([]);
   const [nativeValue, setNativeValue] = useState('');
   const [memo, setMemo] = useState('');
+  const [selfTransfer, setSelfTransfer] = useState(false);
+  const [utxoBreakdown, setUtxoBreakdown] = useState<UtxoBreakdown | undefined>(
+    undefined,
+  );
   // TRON: the decoded Op view and the digest summary of the CURRENT payload
   // (undefined until its decode resolves). Approval of a tron payload
   // without one never signs.
@@ -203,11 +222,29 @@ const TransactionRequest = (props: {
     setWarnings([]);
     setNativeValue('');
     setMemo('');
+    setSelfTransfer(false);
+    setUtxoBreakdown(undefined);
     setToken('');
     setTokenSymbol('');
     setTxData('');
     setFee('');
     setUsdRate(0); // never show a stale fiat value on a re-used component
+    setProgress(null);
+    // USD estimate for the chain's NATIVE asset — used for the native amount
+    // and for the fee (fees are always native). Token amounts never get a
+    // fiat estimate (never risk a wrong fiat value for tokens on an
+    // authorization screen). Fetched in parallel with the decode and never
+    // blocks or fails the approval path; a placeholder shows until it lands.
+    setUsdRateLoading(true);
+    void getCryptoUsdRate(props.chain).then((rate) => {
+      if (!isCurrentDecode()) {
+        return; // effect re-ran for a new tx — this rate is stale
+      }
+      if (rate > 0) {
+        setUsdRate(rate);
+      }
+      setUsdRateLoading(false);
+    });
     void (async function () {
       try {
         const keyMaterial = await loadConsumerKeyMaterial(
@@ -218,10 +255,20 @@ const TransactionRequest = (props: {
         if (!isCurrentDecode()) {
           return;
         }
-        const txInfo = await decodeTransactionForApproval(
-          props.rawTx,
+        const txInfo = applyZcashTexReceiver(
+          await decodeTransactionForApproval(
+            props.rawTx,
+            props.chain,
+            keyMaterial,
+            {},
+            (next) => {
+              if (isCurrentDecode()) {
+                setProgress(next);
+              }
+            },
+          ),
           props.chain,
-          keyMaterial,
+          props.receiverHint,
         );
         if (!isCurrentDecode()) {
           return; // a newer payload arrived — these values are not on screen
@@ -234,6 +281,8 @@ const TransactionRequest = (props: {
         setWarnings(txInfo.warnings ?? []);
         setNativeValue(txInfo.nativeValue ?? '');
         setMemo(txInfo.memo ?? '');
+        setSelfTransfer(!!txInfo.selfTransfer);
+        setUtxoBreakdown(txInfo.utxoBreakdown);
         setSenderAddress(txInfo.sender);
         setToken(txInfo.token || '');
         setTokenSymbol(txInfo.tokenSymbol);
@@ -243,21 +292,6 @@ const TransactionRequest = (props: {
         // H-2: the fee is computed on-device for every chain and is always
         // shown; a decode that cannot compute it fails below.
         setFee(txInfo.fee);
-        // USD estimate for the chain's NATIVE asset — used for the native
-        // amount and for the fee (fees are always native). Token amounts
-        // never get a fiat estimate (never risk a wrong fiat value for
-        // tokens on an authorization screen). Fire-and-forget: must never
-        // block or fail the decode/approval path.
-        if (txInfo.amount !== 'decodingError') {
-          void getCryptoUsdRate(props.chain).then((rate) => {
-            if (!isCurrentDecode()) {
-              return; // effect re-ran for a new tx — this rate is stale
-            }
-            if (rate > 0) {
-              setUsdRate(rate);
-            }
-          });
-        }
         if (
           txInfo.amount === 'decodingError' ||
           txInfo.receiver === 'decodingError' ||
@@ -293,7 +327,7 @@ const TransactionRequest = (props: {
       // run still has in flight (including its USD rate fetch).
       decodeSeqRef.current += 1;
     };
-  }, [props.rawTx, props.chain, props.path]);
+  }, [props.rawTx, props.chain, props.path, props.receiverHint]);
   const displayMessage = (type: string, content: string) => {
     Toast.show({
       type,
@@ -345,6 +379,25 @@ const TransactionRequest = (props: {
     return '';
   })();
 
+  // Plain-language status of the decode, under "Reading this transaction…".
+  const progressText = (() => {
+    switch (progress?.step) {
+      case 'checking_operation':
+        return t('home:tx_progress_checking_operation');
+      case 'loading_inputs':
+        return t('home:tx_progress_loading_inputs');
+      case 'verifying_signatures':
+        return t('home:tx_progress_verifying_signatures', {
+          done: progress.done,
+          total: progress.total,
+        });
+      case 'checking_fee':
+        return t('home:tx_progress_checking_fee');
+      default:
+        return '';
+    }
+  })();
+
   // Allowance-granting calls (spend-rights, not a movement of funds). The
   // decode is display-only; the exact original payload is what gets signed.
   const isAllowanceGrant =
@@ -365,8 +418,25 @@ const TransactionRequest = (props: {
     amount: sendingAmount,
     symbol: displaySymbol,
   });
-  let recipientLabel = t('home:to_recipient');
+  let recipientLabel = selfTransfer
+    ? t('home:to_own_wallet')
+    : t('home:to_recipient');
   let recipientAddress = receiverAddress;
+  // Zcash TEX recipient (matched to its output on this device): say what the
+  // address type is and which `t1…` address explorers will show.
+  const texNotes = (address: string) => {
+    const transparent = recipients.find(
+      (r) => r.address === address,
+    )?.transparentAddress;
+    return transparent
+      ? {
+          note: t('home:tex_address_note'),
+          expandedNote: t('home:tex_address_onchain', {
+            address: transparent,
+          }),
+        }
+      : {};
+  };
   if (humanCalldata) {
     const known = humanCalldata.amount && humanCalldata.tokenSymbol;
     if (humanCalldata.kind === 'transfer') {
@@ -514,6 +584,17 @@ const TransactionRequest = (props: {
             >
               {t('home:tx_decoding')}
             </Text>
+            {progressText ? (
+              <Text
+                style={[
+                  Fonts.textTinyTiny,
+                  Fonts.textCenter,
+                  { color: Colors.textGray400, marginTop: 4 },
+                ]}
+              >
+                {progressText}
+              </Text>
+            ) : null}
           </View>
         ) : (
           <>
@@ -590,7 +671,14 @@ const TransactionRequest = (props: {
               fiat={
                 amountUsd !== ''
                   ? t('home:approx_usd', { usd: amountUsd })
-                  : undefined
+                  : usdRateLoading &&
+                      !token &&
+                      sendingAmount &&
+                      // TRON: only a single plain TRX transfer ever gets a
+                      // fiat estimate, so nothing else waits for one
+                      (!tronView || tronSingleTrx)
+                    ? t('home:usd_rate_loading')
+                    : undefined
               }
               decodedOnDevice={true}
             />
@@ -616,6 +704,7 @@ const TransactionRequest = (props: {
                         : blockchainConfig.symbol,
                     })}
                     address={recipient.address}
+                    {...texNotes(recipient.address)}
                   />
                 ))}
               </>
@@ -625,6 +714,7 @@ const TransactionRequest = (props: {
               <RecipientCard
                 label={recipientLabel}
                 address={recipientAddress}
+                {...texNotes(recipientAddress)}
               />
             ) : null}
             {!tronView && multiRecipient && !listAllRecipients ? (
@@ -674,7 +764,9 @@ const TransactionRequest = (props: {
                 fiat={
                   feeUsd !== ''
                     ? t('home:approx_usd', { usd: feeUsd })
-                    : undefined
+                    : usdRateLoading
+                      ? t('home:usd_rate_loading')
+                      : undefined
                 }
               />
             ) : null}
@@ -695,6 +787,71 @@ const TransactionRequest = (props: {
                       selectable={true}
                     >
                       {senderAddress}
+                    </Text>
+                  </View>
+                ) : null}
+                {utxoBreakdown ? (
+                  <View style={styles.advancedBlock}>
+                    <Text
+                      style={[
+                        Fonts.textTinyTiny,
+                        { color: Colors.textGray400, marginBottom: 4 },
+                      ]}
+                    >
+                      {t('home:utxo_inputs_outputs')}
+                    </Text>
+                    {[
+                      {
+                        label: t('home:utxo_spending_inputs', {
+                          inputs: utxoBreakdown.inputCount,
+                        }),
+                        value: utxoBreakdown.inputTotal,
+                      },
+                      {
+                        label: selfTransfer
+                          ? t('home:utxo_sending_own_wallet')
+                          : t('home:utxo_sending'),
+                        value: utxoBreakdown.sent,
+                      },
+                      {
+                        label: t('home:utxo_change_same_address'),
+                        value: utxoBreakdown.change,
+                      },
+                      {
+                        label: t('home:network_fee'),
+                        value: utxoBreakdown.fee,
+                      },
+                    ].map((row) => (
+                      <View key={row.label} style={styles.breakdownRow}>
+                        <Text
+                          style={[
+                            Fonts.textTiny,
+                            styles.breakdownLabel,
+                            { color: Colors.textGray400 },
+                          ]}
+                        >
+                          {row.label}
+                        </Text>
+                        <Text
+                          style={[
+                            Fonts.textTiny,
+                            Fonts.textBold,
+                            styles.tabular,
+                          ]}
+                        >
+                          {row.value} {blockchainConfig.symbol}
+                        </Text>
+                      </View>
+                    ))}
+                    <Text
+                      style={[
+                        Fonts.textTinyTiny,
+                        { color: Colors.textGray400, marginTop: 6 },
+                      ]}
+                    >
+                      {t('home:utxo_change_explainer', {
+                        inputs: utxoBreakdown.inputCount,
+                      })}
                     </Text>
                   </View>
                 ) : null}
@@ -829,6 +986,19 @@ const styles = StyleSheet.create({
   mainBlock: {
     marginBottom: 8,
     paddingHorizontal: 4,
+  },
+  breakdownRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 3,
+  },
+  tabular: {
+    fontVariant: ['tabular-nums'],
+  },
+  breakdownLabel: {
+    flexShrink: 1,
+    marginRight: 12,
   },
   advancedBlock: {
     marginBottom: 8,

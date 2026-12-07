@@ -152,15 +152,45 @@ describe('routeRelayAction', () => {
         handlers,
       ),
     ).toBe(true);
-    expect(handlers.onTx).toHaveBeenCalledWith('0100000001', 'btc', '0-0', [
-      { txid: 'a', vout: 0 },
-    ]);
+    expect(handlers.onTx).toHaveBeenCalledWith(
+      '0100000001',
+      'btc',
+      '0-0',
+      [{ txid: 'a', vout: 0 }],
+      undefined, // no wallet-entered receiver
+    );
+  });
+
+  it('passes the wallet-entered receiver of a tx on, strings only', () => {
+    const handlers = makeHandlers();
+    routeRelayAction(
+      { action: 'tx', payload: 'raw', chain: 'zec', receiver: 'tex1abc' },
+      handlers,
+    );
+    expect(handlers.onTx).toHaveBeenLastCalledWith(
+      'raw',
+      'zec',
+      '',
+      [],
+      'tex1abc',
+    );
+    routeRelayAction(
+      { action: 'tx', payload: 'raw', chain: 'zec', receiver: { x: 1 } },
+      handlers,
+    );
+    expect(handlers.onTx).toHaveBeenLastCalledWith(
+      'raw',
+      'zec',
+      '',
+      [],
+      undefined,
+    );
   });
 
   it('defaults a missing tx path/utxos instead of passing undefined on', () => {
     const handlers = makeHandlers();
     routeRelayAction({ action: 'tx', payload: 'raw', chain: 'btc' }, handlers);
-    expect(handlers.onTx).toHaveBeenCalledWith('raw', 'btc', '', []);
+    expect(handlers.onTx).toHaveBeenCalledWith('raw', 'btc', '', [], undefined);
   });
 
   it('reports an invalid payload rather than surfacing an empty request', () => {
@@ -431,6 +461,34 @@ describe('TRON (tron, tronNile) routing', () => {
       ),
     ).toBe(true);
     // passed through verbatim; the tron decode derives the vault itself
-    expect(handlers.onTx).toHaveBeenCalledWith(payload, 'tron', '0-2', []);
+    expect(handlers.onTx).toHaveBeenCalledWith(
+      payload,
+      'tron',
+      '0-2',
+      [],
+      undefined, // no wallet-entered receiver (Zcash TEX only)
+    );
+  });
+
+  it('a receiver hint on a tron tx is passed along like on any chain (only Zcash TEX ever uses it)', () => {
+    const handlers = makeHandlers();
+    const payload = JSON.stringify({ format: 'ssp-tron-op', version: 1 });
+    routeRelayAction(
+      {
+        action: 'tx',
+        payload,
+        chain: 'tron',
+        path: '0-0',
+        receiver: 'TGjtodRV2nm6tQd9hsxiecLNN9QmhhVbbD',
+      },
+      handlers,
+    );
+    expect(handlers.onTx).toHaveBeenCalledWith(
+      payload,
+      'tron',
+      '0-0',
+      [],
+      'TGjtodRV2nm6tQd9hsxiecLNN9QmhhVbbD',
+    );
   });
 });
