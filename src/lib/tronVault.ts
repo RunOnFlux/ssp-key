@@ -100,6 +100,53 @@ function isChildIndex(v: unknown): v is number {
   );
 }
 
+/**
+ * What the PINNED vault descriptor derives for this request (VD-4,
+ * lib/vaultDescriptorGate.vaultTronBinding): the vault contract, its signer
+ * addresses (strictly ascending) and threshold at `addressIndex`. The
+ * request's tronOp must state exactly these — a signer set that merely
+ * derives to its own stated vault (CREATE2-self-consistent) is not enough.
+ */
+export interface TronVaultBinding {
+  vault: string;
+  signers: readonly string[];
+  threshold: number;
+  addressIndex: number;
+}
+
+/** Why a request is not for the bound vault, or null. Base58: exact match. */
+function tronBindingProblem(
+  binding: TronVaultBinding,
+  envelope: TronOpEnvelope,
+  addressIndex: number,
+  sourceAddress: unknown,
+): string | null {
+  if (addressIndex !== binding.addressIndex) {
+    return 'TRON proposal names another address index than the one checked';
+  }
+  if (envelope.threshold !== binding.threshold) {
+    return "TRON proposal threshold is not this vault's threshold";
+  }
+  if (
+    envelope.signers.length !== binding.signers.length ||
+    !envelope.signers.every((s, i) => s === binding.signers[i])
+  ) {
+    return "TRON proposal signers are not this vault's signers";
+  }
+  if (envelope.vault !== binding.vault) {
+    return 'TRON proposal is not for the vault confirmed on this device';
+  }
+  if (
+    sourceAddress !== undefined &&
+    sourceAddress !== null &&
+    sourceAddress !== '' &&
+    sourceAddress !== binding.vault
+  ) {
+    return 'TRON proposal source address is not this vault';
+  }
+  return null;
+}
+
 export interface TronVaultDecodeState {
   /** 'ok' is the ONLY state approval may proceed from. */
   status: 'ok' | 'failed';
@@ -213,6 +260,11 @@ export function verifyTronVaultRequest(
   now: bigint,
   /** USD per TRX from the relay (0 = unknown: the 300 TRX cap alone). */
   trxUsdRate = 0,
+  /**
+   * The vault the pinned descriptor derives. Every production path passes it
+   * (receipt and sign); only unit tests of the remaining rules omit it.
+   */
+  binding?: TronVaultBinding,
 ): TronVaultVerified {
   const { orgIndex } = data;
   if (
@@ -243,6 +295,19 @@ export function verifyTronVaultRequest(
       'wrong_network',
       `TRON proposal is for ${envelope.network}, not ${network.name}`,
     );
+  }
+  // VD-4: signers, threshold, vault and source address are exactly what the
+  // pinned vault descriptor derives at this address index.
+  if (binding) {
+    const problem = tronBindingProblem(
+      binding,
+      envelope,
+      tronVaultAddressIndex(data.inputDetails),
+      data.sourceAddress,
+    );
+    if (problem) {
+      throw new TronVerifyError('wrong_vault', problem);
+    }
   }
   // Rule 1: the stated vault must be the one (signers, threshold) derive to.
   let config: TronVaultVerified['config'];
@@ -337,6 +402,7 @@ export function decodeTronVaultRequest(
   network?: TronNetworkConfig,
   now: bigint = tronNowSeconds(),
   trxUsdRate = 0,
+  binding?: TronVaultBinding,
 ): { state: TronVaultDecodeState; decoded: VaultDecodedTx } {
   try {
     const verified = verifyTronVaultRequest(
@@ -344,6 +410,7 @@ export function decodeTronVaultRequest(
       network ?? tronNetwork(data.chain),
       now,
       trxUsdRate,
+      binding,
     );
     return {
       state: {
@@ -384,6 +451,8 @@ export async function applyVaultTronDecode(
   setDecodedTx: (tx: VaultDecodedTx) => void,
   setState: (state: TronVaultDecodeState) => void,
   getRate: (chain: string) => Promise<number>,
+  /** The vault the pinned descriptor derives (vaultTronBinding). Required. */
+  binding: TronVaultBinding,
   network?: TronNetworkConfig,
 ): Promise<void> {
   let rate = 0;
@@ -397,6 +466,7 @@ export async function applyVaultTronDecode(
     network,
     tronNowSeconds(),
     rate,
+    binding,
   );
   setDecodedTx(decoded);
   setState(state);
@@ -428,6 +498,11 @@ export function signTronVaultRequest(opts: {
    * Authentication was open — is refused.
    */
   approvedDigest: string;
+  /**
+   * The vault the pinned descriptor derives (vaultTronBinding), recomputed
+   * at sign time with this device's own vault xpub verified. Required.
+   */
+  binding: TronVaultBinding;
 }): { keySignature: string | null; keyPubKey: string } {
   // A non-hardened BIP-32 child: an integer in [0, 2^31).
   if (!isChildIndex(opts.vaultIndex)) {
@@ -438,6 +513,7 @@ export function signTronVaultRequest(opts: {
     opts.network ?? tronNetwork(opts.data.chain),
     opts.now ?? tronNowSeconds(),
     opts.trxUsdRate ?? 0,
+    opts.binding,
   );
   if (normalizeDigestHex(opts.approvedDigest) !== T.to0x(verified.digest)) {
     throw new TronVerifyError(

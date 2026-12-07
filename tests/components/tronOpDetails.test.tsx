@@ -10,6 +10,7 @@ import {
   type TronOpView,
 } from '../../src/lib/tron';
 import { storage } from '../../src/store/index';
+import { executedReceipt } from '../lib/tronFixtures';
 
 /**
  * TronOpDetails (CHN-6 / CHN-9): approve, unknown contract calls and Stake
@@ -25,11 +26,25 @@ const mockTronClient = {
   isNonceUsed: jest.fn<Promise<boolean>, [string, bigint]>(() =>
     Promise.resolve(false),
   ),
+  getTransactionInfo: jest.fn<Promise<unknown>, [string]>(() =>
+    Promise.resolve(null),
+  ),
 };
-jest.mock('../../src/lib/tron', () => ({
-  ...jest.requireActual('../../src/lib/tron'),
-  tronHttpClient: () => mockTronClient,
-}));
+const mockListExecuted = jest.fn<Promise<string[]>, [string, string[]]>(() =>
+  Promise.resolve([]),
+);
+jest.mock('../../src/lib/tron', () => {
+  const actual = jest.requireActual('../../src/lib/tron');
+  return {
+    ...actual,
+    tronHttpClient: () => mockTronClient,
+    // the real lookups over the mocked node / event index
+    tronCosignedOpChainView: () => ({
+      isNonceUsed: actual.tronNonceUsedLookup(mockTronClient),
+      hasExecuted: actual.tronExecutedLookup(mockTronClient, mockListExecuted),
+    }),
+  };
+});
 
 // lucide ships ESM only: every icon is a no-op component here.
 jest.mock(
@@ -86,6 +101,10 @@ beforeEach(() => {
   storage.set(TRON_COSIGNED_OPS_STORAGE_KEY, '[]');
   mockTronClient.hasCode.mockImplementation(() => Promise.resolve(true));
   mockTronClient.isNonceUsed.mockImplementation(() => Promise.resolve(false));
+  mockTronClient.getTransactionInfo.mockImplementation(() =>
+    Promise.resolve(null),
+  );
+  mockListExecuted.mockImplementation(() => Promise.resolve([]));
 });
 
 /** Let the on-chain re-check resolve and its state update land. */
@@ -152,13 +171,30 @@ describe('TronOpDetails risk banners', () => {
     expect(screen.queryByText('home:tron_refused_pending_title')).toBeNull();
   });
 
-  it('drops the warning once the node shows the earlier nonce used (a confirmed payment)', async () => {
+  it('drops the warning once the node shows the earlier payment EXECUTED (nonce used + its Executed event)', async () => {
+    cosigned(7n);
+    mockTronClient.isNonceUsed.mockImplementation(() => Promise.resolve(true));
+    mockListExecuted.mockImplementation(() =>
+      Promise.resolve(['ab'.repeat(32)]),
+    );
+    mockTronClient.getTransactionInfo.mockImplementation(() =>
+      Promise.resolve(
+        executedReceipt(VAULT, '0x' + 7n.toString(16).padStart(64, '0'), 7n),
+      ),
+    );
+    render(<TronOpDetails view={view([call({})], '8')} />);
+    await settle();
+    expect(mockTronClient.isNonceUsed).toHaveBeenCalledWith(VAULT, 7n);
+    expect(screen.queryByText('home:tron_refused_pending_title')).toBeNull();
+  });
+
+  it('keeps the warning on a bare "nonce used" answer without the Executed event', async () => {
     cosigned(7n);
     mockTronClient.isNonceUsed.mockImplementation(() => Promise.resolve(true));
     render(<TronOpDetails view={view([call({})], '8')} />);
     await settle();
     expect(mockTronClient.isNonceUsed).toHaveBeenCalledWith(VAULT, 7n);
-    expect(screen.queryByText('home:tron_refused_pending_title')).toBeNull();
+    expect(screen.getByText('home:tron_refused_pending_title')).toBeTruthy();
   });
 
   it('keeps the warning when the node cannot be asked', async () => {
@@ -176,5 +212,66 @@ describe('TronOpDetails risk banners', () => {
     storage.set(TRON_COSIGNED_OPS_STORAGE_KEY, '{oops');
     render(<TronOpDetails view={view([call({})], '8')} />);
     expect(screen.getByText('home:tron_refused_unreadable_desc')).toBeTruthy();
+  });
+});
+
+describe('TronOpDetails: who pays, and cancellations', () => {
+  const selfPayAccount = {
+    address: TO,
+    balanceSun: '30000000',
+    balance: '30',
+    minimumSun: '25000000',
+    minimum: '25',
+    sufficient: true,
+    maxFee: '150',
+    maxFeeWithDeploy: '300',
+  };
+
+  it('consumer self-pay: this device pays, and the worst-case cost is shown', () => {
+    render(<TronOpDetails view={{ ...view([call({})]), selfPayAccount }} />);
+    expect(screen.getByText('home:tron_fee_self_pay')).toBeTruthy();
+    expect(screen.getByText('home:tron_self_pay_max_cost')).toBeTruthy();
+    expect(screen.queryByText('home:tron_fee_none_enterprise')).toBeNull();
+  });
+
+  it('enterprise zero-fee Op: never says this device pays the network fee', () => {
+    render(<TronOpDetails view={view([call({})])} enterprise={true} />);
+    expect(screen.queryByText('home:tron_fee_self_pay')).toBeNull();
+    expect(screen.queryByText('home:tron_self_pay_account')).toBeNull();
+    expect(screen.queryByText('home:tron_self_pay_max_cost')).toBeNull();
+    expect(screen.getByText('home:tron_fee_none_enterprise')).toBeTruthy();
+    expect(screen.getByText('home:tron_fee_none_enterprise_desc')).toBeTruthy();
+  });
+
+  it('enterprise cancellation (no calls): a clear headline says what it does', () => {
+    const { unmount } = render(
+      <TronOpDetails view={view([], '12')} enterprise={true} />,
+    );
+    expect(screen.getByText('home:tron_enterprise_cancellation')).toBeTruthy();
+    expect(
+      screen.getByText('home:tron_enterprise_cancellation_desc'),
+    ).toBeTruthy();
+    unmount();
+    // an ordinary proposal has no such headline
+    render(<TronOpDetails view={view([call({})], '13')} enterprise={true} />);
+    expect(screen.queryByText('home:tron_enterprise_cancellation')).toBeNull();
+  });
+
+  it('a sponsored fee is shown the same way in both contexts', () => {
+    const sponsored: TronOpView = {
+      ...view([call({})]),
+      selfPay: false,
+      fee: {
+        kind: 'trx',
+        amount: '9',
+        amountBaseUnits: '9000000',
+        symbol: 'TRX',
+        token: 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb',
+        recipient: TO,
+      },
+    };
+    render(<TronOpDetails view={sponsored} enterprise={true} />);
+    expect(screen.getByText('home:tron_fee_sponsored')).toBeTruthy();
+    expect(screen.queryByText('home:tron_fee_none_enterprise')).toBeNull();
   });
 });

@@ -364,3 +364,62 @@ describe('checkVaultEvmUserOp (EVM call-safety)', () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe('validateVaultSigningRequest (tron)', () => {
+  const tronRequest = (over: Record<string, unknown> = {}) => ({
+    chain: 'tron',
+    orgIndex: 100,
+    vaultIndex: 0,
+    rawUnsignedTx: `0x${'11'.repeat(32)}`,
+    tronOp: { network: 'mainnet' },
+    ...over,
+  });
+
+  it('a TRON request needs its tronOp, not UTXO input details', () => {
+    // no input details: fine (address index 0, as for EVM / Solana)
+    expect(validateVaultSigningRequest(tronRequest())).toBeNull();
+    expect(
+      validateVaultSigningRequest(
+        tronRequest({ inputDetails: [{ index: 0, addressIndex: 3 }] }),
+      ),
+    ).toBeNull();
+    expect(
+      validateVaultSigningRequest(tronRequest({ tronOp: '{"network":"x"}' })),
+    ).toBeNull();
+    for (const tronOp of [undefined, null, '', 7, ['x']]) {
+      const problem = validateVaultSigningRequest(tronRequest({ tronOp }));
+      expect(problem).toBe('TRON vault request carries no operation (tronOp)');
+      expect(problem).not.toMatch(/UTXO/);
+    }
+  });
+
+  it('still refuses a bad address index, message signing and a userOp on TRON', () => {
+    expect(
+      validateVaultSigningRequest(
+        tronRequest({ inputDetails: [{ index: 0, addressIndex: -1 }] }),
+      ),
+    ).toMatch(/address index/);
+    expect(
+      validateVaultSigningRequest(tronRequest({ signMessage: 'hello' })),
+    ).toBe('message signing is only supported for EVM vaults');
+    expect(validateVaultSigningRequest(tronRequest({ evmUserOp: {} }))).toBe(
+      'EVM operation on a non-EVM chain',
+    );
+    expect(validateVaultSigningRequest(tronRequest({ orgIndex: 0 }))).not.toBe(
+      null,
+    );
+  });
+
+  it('a tronOp on a non-TRON chain is refused', () => {
+    expect(
+      validateVaultSigningRequest({
+        chain: 'btc',
+        orgIndex: 100,
+        vaultIndex: 0,
+        rawUnsignedTx: 'aa',
+        inputDetails: [{ index: 0, addressIndex: 0 }],
+        tronOp: { network: 'mainnet' },
+      }),
+    ).toBe('TRON operation on a non-TRON chain');
+  });
+});

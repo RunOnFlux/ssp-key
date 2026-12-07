@@ -36,7 +36,11 @@ import {
   TronHttpClient,
   fetchTronBalance,
   formatTronUnits,
+  clearTronSelfPaySubmission,
+  noteTronCosignedOpTxid,
+  readTronSelfPaySubmission,
   recordTronCosignedOp,
+  writeTronSelfPaySubmission,
   tronApprovedSummaryMismatch,
   tronHttpClient,
   tronNowSeconds,
@@ -656,6 +660,66 @@ export class TronSelfPayBalanceError extends Error {
   }
 }
 
+/**
+ * An earlier self-paid transaction for the same deployment / operation was
+ * broadcast, is not confirmed and has not expired yet: it may still land, so
+ * nothing new is sent (a second one would only revert and burn the fee).
+ */
+export class TronSelfPayPendingError extends Error {
+  readonly txid: string;
+  constructor(txid: string) {
+    super(
+      `An earlier TRON transaction for this operation (${txid}) is still pending; nothing new was sent. Try again in a minute.`,
+    );
+    this.name = 'TronSelfPayPendingError';
+    this.txid = txid;
+  }
+}
+
+/**
+ * The operation's nonce is already used on-chain: it was executed (e.g. by an
+ * earlier submission whose confirmation this device did not see) or
+ * cancelled. Submitting it again could only revert.
+ */
+export class TronSelfPayNonceUsedError extends Error {
+  readonly nonce: string;
+  constructor(nonce: bigint) {
+    super(
+      `This TRON operation's nonce (${nonce.toString()}) is already used on-chain: it was already executed or cancelled. Nothing was sent.`,
+    );
+    this.name = 'TronSelfPayNonceUsedError';
+    this.nonce = nonce.toString();
+  }
+}
+
+/** Clock skew allowed before a self-paid transaction counts as expired. */
+const TRON_SELF_PAY_EXPIRY_GRACE_MS = 120000n;
+
+/**
+ * The outcome of an earlier self-paid transaction recorded under `key`:
+ * its receipt once the node has one; 'none' when there was none or it expired
+ * without ever landing. Throws TronSelfPayPendingError while it may still
+ * land, and when the node cannot be asked (fail closed: nothing is re-sent).
+ */
+async function earlierSelfPayOutcome(
+  client: TronHttpClient,
+  key: string,
+  nowMs: () => bigint,
+): Promise<{ txid: string; result: string } | 'none'> {
+  const prior = readTronSelfPaySubmission(key);
+  if (!prior) return 'none';
+  const info = await client.getTransactionInfo(prior.txid);
+  if (info !== null) {
+    clearTronSelfPaySubmission(key);
+    return { txid: prior.txid, result: info.result };
+  }
+  if (nowMs() <= BigInt(prior.expirationMs) + TRON_SELF_PAY_EXPIRY_GRACE_MS) {
+    throw new TronSelfPayPendingError(prior.txid);
+  }
+  clearTronSelfPaySubmission(key);
+  return 'none';
+}
+
 /** The relay's `POST /v1/tron/broadcast` body (TRON_WIRING_BRIEF.md). */
 export interface TronBroadcastBody {
   chain: string;
@@ -664,6 +728,57 @@ export interface TronBroadcastBody {
   op: ReturnType<typeof tronSdk.opToJson>;
   /** 65-byte `0x` hex each, [wallet, key] (any order is accepted). */
   signatures: string[];
+}
+
+/**
+ * RA-2 for TRON: POST /v1/tron/broadcast carries WK identity auth, exactly
+ * like POST /v1/sol/broadcast — `wkIdentity` joins the body and the 'action'
+ * auth fields (`signature`, `message`, `publicKey`, `witnessScript`), which
+ * bind a hash of {chain, signers, threshold, op, signatures, wkIdentity}, are
+ * merged next to it. No identity or no auth → RelayAuthUnavailableError:
+ * nothing is ever posted unsigned (fail closed).
+ */
+export async function authenticateTronBroadcastBody(
+  body: TronBroadcastBody,
+  wkIdentity: string | undefined,
+  createAuth:
+    | ((
+        body: Record<string, unknown>,
+      ) => Promise<Record<string, unknown> | null>)
+    | undefined,
+): Promise<TronBroadcastBody & Record<string, unknown>> {
+  if (!wkIdentity || !createAuth) {
+    throw new RelayAuthUnavailableError();
+  }
+  const signedBody: TronBroadcastBody & Record<string, unknown> = {
+    ...body,
+    wkIdentity,
+  };
+  const auth = await createAuth({ ...signedBody }).catch(() => null);
+  if (
+    !auth ||
+    typeof auth.signature !== 'string' ||
+    !auth.signature ||
+    typeof auth.message !== 'string' ||
+    !auth.message ||
+    typeof auth.publicKey !== 'string' ||
+    !auth.publicKey
+  ) {
+    throw new RelayAuthUnavailableError();
+  }
+  // only the auth fields are merged: they can never replace a field they
+  // were computed over
+  return { ...signedBody, ...pickAuthFields(auth) };
+}
+
+function pickAuthFields(
+  auth: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of ['signature', 'message', 'publicKey', 'witnessScript']) {
+    if (auth[k] !== undefined) out[k] = auth[k];
+  }
+  return out;
 }
 
 const TRON_BROADCAST_TIMEOUT_MS = 120000;
@@ -806,6 +921,10 @@ async function signSubmitAndWait(
   raw: tronSdk.RawTransaction,
   signer: TronLocalSigner,
   sleep: (ms: number) => Promise<void>,
+  /** Self-pay submission record (retry safety). */
+  key: string,
+  nowMs: () => bigint,
+  onTxid?: (txid: string) => void,
 ): Promise<{ txid: string; result: string }> {
   const signed = await tronSdk.signTransaction(raw, signer);
   const hex = tronSdk.serializeTransaction(signed);
@@ -814,12 +933,34 @@ async function signSubmitAndWait(
   if (check.txid !== tronSdk.txidHex(raw)) {
     throw new Error('Refusing to broadcast: serialized transaction differs');
   }
-  const { txid } = await client.broadcastHex(hex);
+  // Recorded BEFORE it is broadcast: a retry first looks this transaction
+  // up instead of sending a second one that could only revert.
+  writeTronSelfPaySubmission(
+    {
+      key,
+      txid: check.txid,
+      expirationMs: Number(raw.expiration),
+    },
+    Number(nowMs()),
+  );
+  onTxid?.(check.txid);
+  let txid: string;
+  try {
+    ({ txid } = await client.broadcastHex(hex));
+  } catch (error) {
+    if (tronSdk.isTronMultisigError(error, 'BROADCAST_FAILED')) {
+      // the node refused it outright: it is not pending anywhere
+      clearTronSelfPaySubmission(key);
+    }
+    throw error;
+  }
+  // A poll timeout keeps the record: the transaction may still land.
   const info = await client.waitForTransaction(txid, {
     sleep,
     intervalMs: 3000,
     attempts: 40,
   });
+  clearTronSelfPaySubmission(key);
   return { txid, result: info.result };
 }
 
@@ -841,6 +982,8 @@ export async function selfSubmitTronOp(opts: {
    * device — the execute simulation already carries it (CHN-9).
    */
   onRelease: () => void;
+  /** Told the execute transaction's id before it is broadcast (a hint). */
+  onTxid?: (txid: string) => void;
   sleep?: (ms: number) => Promise<void>;
   nowMs?: () => bigint;
 }): Promise<string> {
@@ -859,13 +1002,31 @@ export async function selfSubmitTronOp(opts: {
     throw new TronSelfPayBalanceError(owner, balance);
   }
   const vault = verified.vault.address;
+  const deployKey = `deploy:${verified.chain}:${vault}`;
+  const executeKey = `execute:${verified.chain}:${tronSdk.to0x(verified.digest)}`;
+  // Retry safety: did an earlier submission of this very operation land?
+  const earlier = await earlierSelfPayOutcome(client, executeKey, nowMs);
+  if (earlier !== 'none') {
+    if (earlier.result === 'SUCCESS') {
+      return earlier.txid; // it executed: nothing more to send
+    }
+    throw new Error(
+      `TRON operation ${earlier.txid} failed on-chain: ${earlier.result}`,
+    );
+  }
   const signaturesPacked = tronSdk.assembleSignatures(
     verified.digest,
     verified.config,
     [opts.walletSignature, opts.keySignature],
   );
 
-  if (!(await client.hasCode(vault))) {
+  const earlierDeploy = (await client.hasCode(vault))
+    ? 'deployed'
+    : await earlierSelfPayOutcome(client, deployKey, nowMs);
+  if (
+    earlierDeploy === 'none' ||
+    (earlierDeploy !== 'deployed' && earlierDeploy.result !== 'SUCCESS')
+  ) {
     const block = await client.getNowBlock();
     const timestamp = nowMs();
     const deployRaw = assertTronSelfPayTransaction(
@@ -885,7 +1046,14 @@ export async function selfSubmitTronOp(opts: {
         configHash: verified.vault.configHash,
       },
     );
-    const deployed = await signSubmitAndWait(client, deployRaw, signer, sleep);
+    const deployed = await signSubmitAndWait(
+      client,
+      deployRaw,
+      signer,
+      sleep,
+      deployKey,
+      nowMs,
+    );
     if (deployed.result !== 'SUCCESS') {
       throw new Error(
         `TRON vault deployment ${deployed.txid} failed: ${deployed.result}`,
@@ -899,6 +1067,18 @@ export async function selfSubmitTronOp(opts: {
     op: verified.payload.op,
     signaturesPacked,
   });
+  // A nonce already used on-chain means the operation executed (an earlier
+  // submission this device lost track of) or was cancelled: sending it again
+  // could only revert and burn the fee.
+  let nonceUsed = false;
+  try {
+    nonceUsed = await client.isNonceUsed(vault, verified.payload.op.nonce);
+  } catch {
+    nonceUsed = false; // unreadable: the simulation below decides
+  }
+  if (nonceUsed) {
+    throw new TronSelfPayNonceUsedError(verified.payload.op.nonce);
+  }
   // From here on the signed Op is out of this device's hands (the node sees
   // it in the simulation, then in the transaction): record it first.
   opts.onRelease();
@@ -935,7 +1115,15 @@ export async function selfSubmitTronOp(opts: {
       chainId: verified.network.chainId,
     },
   );
-  const executed = await signSubmitAndWait(client, executeRaw, signer, sleep);
+  const executed = await signSubmitAndWait(
+    client,
+    executeRaw,
+    signer,
+    sleep,
+    executeKey,
+    nowMs,
+    opts.onTxid,
+  );
   if (executed.result !== 'SUCCESS') {
     throw new Error(
       `TRON operation ${executed.txid} failed on-chain: ${executed.result}`,
@@ -977,6 +1165,12 @@ export async function cosignAndBroadcastTRON(opts: {
   client?: TronHttpClient;
   sleep?: (ms: number) => Promise<void>;
   nowMs?: () => bigint;
+  /** RA-2: wkIdentity the sponsored broadcast is authenticated as. */
+  wkIdentity?: string;
+  /** RA-2: builds wkIdentity ('action') auth fields over the request body. */
+  createAuth?: (
+    body: Record<string, unknown>,
+  ) => Promise<Record<string, unknown> | null>;
 }): Promise<string> {
   const nowSec = opts.now ?? tronNowSeconds();
   const verified = verifyTronConsumerRequest(opts.rawTx, opts.chain, {
@@ -1004,6 +1198,13 @@ export async function cosignAndBroadcastTRON(opts: {
       `TRON operation changed since it was displayed (${mismatch}); review it again`,
     );
   }
+  const sponsored = verified.payload.op.fee.amount > 0n;
+  // RA-2: a sponsored Op goes to POST /v1/tron/broadcast, which must carry
+  // WK auth. Without a way to build it, do not even sign — fail closed.
+  // (Self-pay never talks to the relay and needs none.)
+  if (sponsored && (!opts.wkIdentity || !opts.createAuth)) {
+    throw new RelayAuthUnavailableError();
+  }
   const signer = tronSignerFromPrivHex(opts.keyPrivKeyHex);
   try {
     if (
@@ -1013,10 +1214,20 @@ export async function cosignAndBroadcastTRON(opts: {
       throw new Error('SSP Key does not belong to this TRON vault');
     }
     const keySignature = signer.signDigest(verified.digest);
-    if (verified.payload.op.fee.amount > 0n) {
-      recordCosigned();
-      return await postTronBroadcast(
-        opts.relayHost,
+    // A transaction id is only a hint where this Op's `Executed` event may be
+    // found later (the record is cleared by that event, never by the id).
+    const noteTxid = (txid: string) =>
+      noteTronCosignedOpTxid(
+        opts.chain,
+        verified.vault.address,
+        verified.payload.op.nonce,
+        txid,
+        Number(nowSec) * 1000,
+      );
+    if (sponsored) {
+      // Authenticated BEFORE the Op is recorded as released: if no auth can
+      // be built, nothing leaves this device and nothing is recorded.
+      const body = await authenticateTronBroadcastBody(
         {
           chain: opts.chain,
           signers: [...verified.config.signers],
@@ -1027,8 +1238,17 @@ export async function cosignAndBroadcastTRON(opts: {
             tronSdk.to0x(keySignature),
           ],
         },
+        opts.wkIdentity,
+        opts.createAuth,
+      );
+      recordCosigned();
+      const txid = await postTronBroadcast(
+        opts.relayHost,
+        body,
         opts.fetchImpl,
       );
+      noteTxid(txid);
+      return txid;
     }
     return await selfSubmitTronOp({
       verified,
@@ -1037,6 +1257,7 @@ export async function cosignAndBroadcastTRON(opts: {
       signer,
       client: opts.client ?? tronHttpClient(opts.chain),
       onRelease: recordCosigned,
+      onTxid: noteTxid,
       sleep: opts.sleep,
       nowMs: opts.nowMs,
     });

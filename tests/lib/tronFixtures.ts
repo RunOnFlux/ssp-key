@@ -225,3 +225,34 @@ export function consumerPayload(
     ...overrides,
   });
 }
+
+/**
+ * A `gettransactioninfobyid` result carrying the vault's own `Executed`
+ * event for (digest, nonce) — what the co-signed-Op gate clears a record on.
+ */
+export function executedReceipt(
+  vault: string,
+  digest: string,
+  nonce: bigint,
+  result = 'SUCCESS',
+) {
+  return {
+    result,
+    raw: {
+      log: [
+        {
+          address: T.toHex20(vault).slice(2),
+          topics: [
+            T.bytesToHex(
+              T.keccak256(T.utf8('Executed(bytes32,uint256,address,uint256)')),
+            ),
+            digest.replace(/^0x/, ''),
+            nonce.toString(16).padStart(64, '0'),
+            '0'.repeat(64),
+          ],
+          data: '',
+        },
+      ],
+    },
+  };
+}

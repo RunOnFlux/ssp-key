@@ -5,8 +5,8 @@ import { useTheme } from '../../hooks';
 import { MONOSPACE_FONT } from '../../lib/typography';
 import {
   pruneTronCosignedOps,
+  tronCosignedOpChainView,
   tronHttpClient,
-  tronNonceUsedLookup,
   tronOutstandingOpWarning,
   type TronCallView,
   type TronOpView,
@@ -111,7 +111,17 @@ function riskyCallText(
  * the paying account — the values come ONLY from the on-device
  * decodeOpForDisplay result (lib/tron.ts), never from relay text.
  */
-const TronOpDetails = ({ view }: { view: TronOpView }) => {
+const TronOpDetails = ({
+  view,
+  enterprise = false,
+}: {
+  view: TronOpView;
+  /**
+   * An enterprise vault proposal (VaultSignRequest): this device only adds
+   * its signature — it never submits or pays, whatever the Op's fee is.
+   */
+  enterprise?: boolean;
+}) => {
   const { t } = useTranslation(['home']);
   const { Colors, Fonts } = useTheme();
   const label = [Fonts.textTinyTiny, { color: Colors.textGray400 }];
@@ -135,7 +145,7 @@ const TronOpDetails = ({ view }: { view: TronOpView }) => {
           chain: view.chain,
           vault: view.vault,
           exceptNonce: view.nonce,
-          isNonceUsed: tronNonceUsedLookup(tronHttpClient(view.chain)),
+          ...tronCosignedOpChainView(view.chain, tronHttpClient(view.chain)),
         }),
       )
       .then(() => {
@@ -195,6 +205,18 @@ const TronOpDetails = ({ view }: { view: TronOpView }) => {
           ]}
         />
       ) : null}
+      {enterprise && view.isCancellation ? (
+        <Card style={styles.card}>
+          <Text style={[Fonts.textSmall, Fonts.textBold, styles.row]}>
+            {t('home:tron_enterprise_cancellation', { nonce: view.nonce })}
+          </Text>
+          <Text style={label}>
+            {t('home:tron_enterprise_cancellation_desc', {
+              nonce: view.nonce,
+            })}
+          </Text>
+        </Card>
+      ) : null}
       {view.calls.map((c) => {
         const amount = callAmount(c, t);
         return (
@@ -244,7 +266,16 @@ const TronOpDetails = ({ view }: { view: TronOpView }) => {
         );
       })}
       <Card style={styles.card}>
-        {view.fee.kind === 'none' ? (
+        {view.fee.kind === 'none' && enterprise ? (
+          <>
+            <Text style={[Fonts.textTiny, Fonts.textBold]}>
+              {t('home:tron_fee_none_enterprise')}
+            </Text>
+            <Text style={[label, styles.gap]}>
+              {t('home:tron_fee_none_enterprise_desc')}
+            </Text>
+          </>
+        ) : view.fee.kind === 'none' ? (
           <>
             <Text style={[Fonts.textTiny, Fonts.textBold]}>
               {t('home:tron_fee_self_pay')}
@@ -262,6 +293,12 @@ const TronOpDetails = ({ view }: { view: TronOpView }) => {
                         balance: view.selfPayAccount.balance,
                         minimum: view.selfPayAccount.minimum,
                       })}
+                </Text>
+                <Text style={[Fonts.textTinyTiny, styles.gap]}>
+                  {t('home:tron_self_pay_max_cost', {
+                    max: view.selfPayAccount.maxFee,
+                    maxWithDeploy: view.selfPayAccount.maxFeeWithDeploy,
+                  })}
                 </Text>
               </>
             ) : null}

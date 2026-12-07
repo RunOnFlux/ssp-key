@@ -49,11 +49,15 @@ import {
   vaultRejectionCode,
   vaultSignRejectionPayload,
   vaultSolBinding,
+  vaultTronBinding,
   type OwnVaultIdentity,
 } from '../../../lib/vaultDescriptorGate';
 import { verifyVaultUtxoAmounts } from '../../../lib/vaultUtxoAmounts';
-import { signTronVaultRequest } from '../../../lib/tronVault';
-import { tronNetwork } from '../../../lib/tron';
+import {
+  signTronVaultRequest,
+  verifyTronVaultRequest,
+} from '../../../lib/tronVault';
+import { tronNetwork, tronNowSeconds } from '../../../lib/tron';
 import { getCryptoUsdRate } from '../../../lib/rates';
 import { cryptos, publicPrivateNonce } from '../../../types';
 import type { HomeActionContext } from './types';
@@ -616,12 +620,30 @@ export const handleVaultSignAction = async (
     // (VD-3).
     if (blockchainConfig.chainType === 'tron') {
       const trxUsdRate = await getCryptoUsdRate(vaultSigningData.chain);
+      // VD-4: the vault, signers and threshold the pinned descriptor derives
+      // at this address index (this device's own xpub was verified above).
+      // signTronVaultRequest refuses a tronOp that states anything else.
+      const tronBinding = vaultTronBinding(
+        vaultDescriptor,
+        primaryAddressIndex(vaultSigningData.inputDetails),
+      );
+      // Verify everything BEFORE a pin confirmed on screen is saved: a
+      // dry run of the same checks the signature is made under.
+      verifyTronVaultRequest(
+        vaultSigningData,
+        tronNetwork(vaultChain),
+        tronNowSeconds(),
+        trxUsdRate,
+        tronBinding,
+      );
       commitPinBeforeSigning();
       const tronResult = signTronVaultRequest({
         data: vaultSigningData,
         vaultXpriv,
         vaultIndex: vaultSigningData.vaultIndex,
-        signingMode: vaultSigningData.signingMode,
+        // the mode of the pinned descriptor, never the request's
+        signingMode: vaultDescriptor.signingMode,
+        binding: tronBinding,
         network: tronNetwork(vaultChain),
         // the enterprise fee cap: min($100 of TRX, 300 TRX) / $100 of USDT
         trxUsdRate,

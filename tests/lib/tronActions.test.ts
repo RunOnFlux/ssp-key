@@ -28,6 +28,7 @@ import {
   VECTOR_NETWORK,
   VECTOR_NOW,
   VECTOR_RECIPIENT,
+  executedReceipt,
   leafPriv,
   tronXpriv,
 } from './tronFixtures';
@@ -52,7 +53,15 @@ const mockTronClient = {
   isNonceUsed: jest.fn<Promise<boolean>, [string, bigint]>(() =>
     Promise.resolve(false),
   ),
+  // the receipt a record is cleared on (the vault's Executed event)
+  getTransactionInfo: jest.fn<Promise<unknown>, [string]>(() =>
+    Promise.resolve(null),
+  ),
 };
+// the TronGrid event index (transaction-id hints only)
+const mockListExecuted = jest.fn<Promise<string[]>, [string, string[]]>(() =>
+  Promise.resolve([]),
+);
 jest.mock('../../src/lib/tron', () => {
   const actual = jest.requireActual('../../src/lib/tron');
   return {
@@ -60,26 +69,16 @@ jest.mock('../../src/lib/tron', () => {
     // resolved lazily: the fixtures import this module themselves
     tronNetwork: () => require('./tronFixtures').VECTOR_NETWORK,
     tronHttpClient: () => mockTronClient,
+    // the real lookups over the mocked node / event index
+    tronCosignedOpChainView: () => ({
+      isNonceUsed: actual.tronNonceUsedLookup(mockTronClient),
+      hasExecuted: actual.tronExecutedLookup(mockTronClient, mockListExecuted),
+    }),
   };
 });
 
-// The vault descriptor checks (VD-3 / VD-4) have their own suites; here the
-// vault is pinned so the TRON branch is exercised on its own.
-jest.mock('../../src/lib/vaultDescriptorGate', () => {
-  const actual = jest.requireActual('../../src/lib/vaultDescriptorGate');
-  return {
-    ...actual,
-    requireVaultDescriptor: jest.fn(() => ({
-      kind: 'ok',
-      descriptor: {},
-      hash: 'h',
-      pinKey: 'k',
-      persisted: true,
-    })),
-    commitVaultPin: jest.fn(),
-  };
-});
-
+// The REAL vault descriptor gate (VD-3 / VD-4) runs here: the enterprise
+// requests carry real descriptors (tronDescriptorFixtures).
 import { approveTransaction } from '../../src/screens/Home/actions/signingActions';
 import {
   armVaultApproval,
@@ -87,6 +86,17 @@ import {
   vaultRequestDigest,
 } from '../../src/lib/vaultApprovalBinding';
 import { handleVaultSignAction } from '../../src/screens/Home/actions/vaultActions';
+import {
+  getVaultPin,
+  resetAllVaultPins,
+  stageVaultPinConfirmation,
+  vaultPinKey,
+} from '../../src/lib/vaultPins';
+import {
+  SINGLE_MEMBERS,
+  buildTronDescriptor,
+  tronSingleFixture,
+} from './tronDescriptorFixtures';
 
 const V = TRON_VECTORS;
 const E = V.enterpriseSingle2of3;
@@ -112,7 +122,7 @@ const APPROVED: TronApprovedSummary = {
   digest: V.consumerOp.digest,
 };
 
-function baseCtx(extra: Partial<HomeActionContext> = {}) {
+function consumerCtx(extra: Partial<HomeActionContext> = {}) {
   return {
     xpubKey: encrypt(V.consumer.keyXpub),
     xpubWallet: encrypt(V.consumer.walletXpub),
@@ -123,6 +133,16 @@ function baseCtx(extra: Partial<HomeActionContext> = {}) {
     identityChain: 'btc',
     dispatch: jest.fn(),
     postAction: jest.fn(() => Promise.resolve()),
+    // RA-2: Home.createWkAuth — WK 'action' auth over the request body
+    createWkAuth: jest.fn(
+      (action: string, wkIdentity: string, body: Record<string, unknown>) =>
+        Promise.resolve({
+          signature: 'sig',
+          message: JSON.stringify({ action, identity: wkIdentity, body }),
+          publicKey: 'pub',
+          witnessScript: 'ws',
+        }),
+    ),
     displayMessage: jest.fn(),
     t: ((key: string) => key) as unknown as HomeActionContext['t'],
     sspWalletKeyInternalIdentity: 'wk',
@@ -172,6 +192,10 @@ beforeEach(() => {
   storage.set(TRON_COSIGNED_OPS_STORAGE_KEY, '[]');
   mockTronClient.hasCode.mockImplementation(() => Promise.resolve(true));
   mockTronClient.isNonceUsed.mockImplementation(() => Promise.resolve(false));
+  mockTronClient.getTransactionInfo.mockImplementation(() =>
+    Promise.resolve(null),
+  );
+  mockListExecuted.mockImplementation(() => Promise.resolve([]));
 });
 
 afterEach(() => {
@@ -180,7 +204,7 @@ afterEach(() => {
 
 describe('approveTransaction (tron)', () => {
   it('refuses to sign without the displayed summary', async () => {
-    const ctx = baseCtx();
+    const ctx = consumerCtx();
     await approveTransaction(ctx, TRON_TX, 'tron', '0-0', []);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(ctx.postAction).not.toHaveBeenCalled();
@@ -192,17 +216,31 @@ describe('approveTransaction (tron)', () => {
 
   it('co-signs, broadcasts through the relay sponsor and posts the txid', async () => {
     relayReplies({ status: 'success', data: { txid: TXID } });
-    const ctx = baseCtx();
+    const ctx = consumerCtx();
     await approveTransaction(ctx, TRON_TX, 'tron', '0-0', [], APPROVED);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://relay.example.com/v1/tron/broadcast');
-    expect(JSON.parse(init.body as string)).toEqual({
+    const payload = {
       chain: 'tron',
       signers: V.consumer.leaves['0-0'].signers,
       threshold: 2,
       op: V.consumerOp.op,
       signatures: [V.consumerOp.walletSignature, V.consumerOp.keySignature],
+      wkIdentity: 'wk',
+    };
+    // RA-2: WK-authenticated as this device's identity, action 'action',
+    // over exactly the body that is posted
+    expect(JSON.parse(init.body as string)).toEqual({
+      ...payload,
+      signature: 'sig',
+      message: JSON.stringify({
+        action: 'action',
+        identity: 'wk',
+        body: payload,
+      }),
+      publicKey: 'pub',
+      witnessScript: 'ws',
     });
     expect(ctx.postAction).toHaveBeenCalledWith(
       'txid',
@@ -223,7 +261,7 @@ describe('approveTransaction (tron)', () => {
         message: 'nonce already used',
       },
     });
-    const ctx = baseCtx();
+    const ctx = consumerCtx();
     await approveTransaction(ctx, TRON_TX, 'tron', '0-0', [], APPROVED);
     expect(ctx.postAction).toHaveBeenCalledTimes(1);
     expect(ctx.postAction).toHaveBeenCalledWith(
@@ -246,7 +284,14 @@ describe('approveTransaction (tron)', () => {
       status: 'error',
       data: { code: '400', name: 'TronSponsorRefusal', message: 'no energy' },
     });
-    await approveTransaction(baseCtx(), TRON_TX, 'tron', '0-0', [], APPROVED);
+    await approveTransaction(
+      consumerCtx(),
+      TRON_TX,
+      'tron',
+      '0-0',
+      [],
+      APPROVED,
+    );
     // the refused (co-signed) Op is remembered until its deadline
     expect(
       outstandingTronCosignedOps('tron', V.consumerOp.vault, VECTOR_NOW),
@@ -268,7 +313,7 @@ describe('approveTransaction (tron)', () => {
     };
     fetchMock.mockClear();
     relayReplies({ status: 'success', data: { txid: TXID } });
-    const ctx = baseCtx();
+    const ctx = consumerCtx();
     await approveTransaction(ctx, tx2, 'tron', '0-0', [], approved2);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(ctx.postAction).not.toHaveBeenCalled();
@@ -281,12 +326,31 @@ describe('approveTransaction (tron)', () => {
       expect.stringMatching(/co-signed \(nonce 7\)/),
     );
     // re-sending under the refused nonce is fine (only one can execute)
-    const ok = baseCtx();
+    const ok = consumerCtx();
     await approveTransaction(ok, TRON_TX, 'tron', '0-0', [], APPROVED);
     expect(ok.setTxid).toHaveBeenCalledWith(TXID);
-    // once the refused nonce is used on-chain, the new payment goes through
+    // The node now says nonce 7 is used — but shows no Executed event of an
+    // Op this device co-signed: a bare answer never clears the record.
     mockTronClient.isNonceUsed.mockImplementation(() => Promise.resolve(true));
-    const later = baseCtx();
+    const unproven = consumerCtx();
+    fetchMock.mockClear();
+    await approveTransaction(unproven, tx2, 'tron', '0-0', [], approved2);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(unproven.setTxid).not.toHaveBeenCalled();
+    expect(unproven.displayMessage).toHaveBeenCalledWith(
+      'error',
+      expect.stringMatching(/co-signed \(nonce 7\)/),
+    );
+    // the relay's txid (a hint) was looked up on this device's node
+    expect(mockTronClient.getTransactionInfo).toHaveBeenCalledWith(TXID);
+    // once the node shows the Op EXECUTED (its Executed event), the new
+    // payment goes through
+    mockTronClient.getTransactionInfo.mockImplementation(() =>
+      Promise.resolve(
+        executedReceipt(V.consumerOp.vault, V.consumerOp.digest, 7n),
+      ),
+    );
+    const later = consumerCtx();
     await approveTransaction(
       later,
       tx2,
@@ -369,7 +433,14 @@ describe('approveTransaction (tron)', () => {
             .length === 1;
         return reply();
       });
-      await approveTransaction(baseCtx(), TRON_TX, 'tron', '0-0', [], APPROVED);
+      await approveTransaction(
+        consumerCtx(),
+        TRON_TX,
+        'tron',
+        '0-0',
+        [],
+        APPROVED,
+      );
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(recordedBeforePost).toBe(true);
       expect(
@@ -385,7 +456,7 @@ describe('approveTransaction (tron)', () => {
       // a NEW payment under another nonce: refused, nothing signed or posted
       fetchMock.mockClear();
       relayReplies({ status: 'success', data: { txid: TXID } });
-      const second = baseCtx();
+      const second = consumerCtx();
       await approveTransaction(
         second,
         tx2,
@@ -403,15 +474,27 @@ describe('approveTransaction (tron)', () => {
       );
 
       // the same payment re-sent under the outstanding nonce is fine
-      const again = baseCtx();
+      const again = consumerCtx();
       await approveTransaction(again, TRON_TX, 'tron', '0-0', [], APPROVED);
       expect(again.setTxid).toHaveBeenCalledWith(TXID);
 
-      // once this device's node shows nonce 7 used, the new payment signs
+      // once this device's node shows nonce 7 used AND the Op executed
+      // (found through the event index, checked on the node), the new
+      // payment signs
       mockTronClient.isNonceUsed.mockImplementation((_v: string, n: bigint) =>
         Promise.resolve(n === 7n),
       );
-      const later = baseCtx();
+      mockListExecuted.mockImplementation(() =>
+        Promise.resolve(['ef'.repeat(32)]),
+      );
+      mockTronClient.getTransactionInfo.mockImplementation((txid: string) =>
+        Promise.resolve(
+          txid === 'ef'.repeat(32)
+            ? executedReceipt(V.consumerOp.vault, V.consumerOp.digest, 7n)
+            : null,
+        ),
+      );
+      const later = consumerCtx();
       await approveTransaction(
         later,
         tx2,
@@ -436,7 +519,7 @@ describe('approveTransaction (tron)', () => {
     setSpy.mockImplementation(() => {
       throw new Error('disk full');
     });
-    const ctx = baseCtx();
+    const ctx = consumerCtx();
     await approveTransaction(ctx, TRON_TX, 'tron', '0-0', [], APPROVED);
     setSpy.mockRestore();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -446,7 +529,7 @@ describe('approveTransaction (tron)', () => {
 
   it('an unknown outcome posts nothing and keeps the request for a retry', async () => {
     fetchMock.mockImplementation(() => Promise.reject(new Error('offline')));
-    const ctx = baseCtx();
+    const ctx = consumerCtx();
     await approveTransaction(ctx, TRON_TX, 'tron', '0-0', [], APPROVED);
     expect(ctx.postAction).not.toHaveBeenCalled();
     expect(ctx.setRawTx).not.toHaveBeenCalled();
@@ -458,7 +541,7 @@ describe('approveTransaction (tron)', () => {
 
   it('refuses a payload that changed after it was displayed', async () => {
     relayReplies({ status: 'success', data: { txid: TXID } });
-    const ctx = baseCtx();
+    const ctx = consumerCtx();
     await approveTransaction(ctx, TRON_TX, 'tron', '0-0', [], {
       ...APPROVED,
       digest: '0x' + '00'.repeat(32),
@@ -486,7 +569,27 @@ describe('handleVaultSignAction (tron)', () => {
     fee: T.trxFee(9000000n, VECTOR_FEE_COLLECTOR),
   });
   const digest = T.to0x(T.opDigest(VECTOR_NETWORK.chainId, E.address, op));
+  // The real key_only 2-of-3 vault of the vectors; this device is the Key
+  // of mnemonic Kk (one of its three members).
+  const SINGLE = tronSingleFixture();
+  const pinKey = vaultPinKey(
+    SINGLE.descriptor.orgId,
+    SINGLE.descriptor.vaultId,
+  );
+  const baseCtx = (extra: Partial<HomeActionContext> = {}) =>
+    consumerCtx({
+      sspWalletKeyInternalIdentity: SINGLE.own.wkIdentity,
+      sspWalletKeyInternalIdentityPubKey: SINGLE.own.identityPubKey,
+      ...extra,
+    });
+  beforeEach(() => {
+    resetAllVaultPins();
+    // the user confirmed this vault on the pin screen
+    stageVaultPinConfirmation(pinKey, SINGLE.hash);
+  });
   const vaultData = (extra: Record<string, unknown> = {}) => ({
+    vaultDescriptor: SINGLE.descriptor,
+    vaultDescriptorHash: SINGLE.hash,
     chain: 'tron',
     orgIndex: E.orgIndex,
     vaultIndex: E.vaultIndex,
@@ -502,7 +605,7 @@ describe('handleVaultSignAction (tron)', () => {
     inputDetails: [{ index: 0, addressIndex: 0 }],
     recipients: [],
     fee: '0',
-    signingMode: 'dual',
+    signingMode: 'key_only',
     // EVM fields that must never pull a TRON proposal into the EVM path
     reservedNonce: { kPublic: 'aa', kTwoPublic: 'bb' },
     ...extra,
@@ -566,17 +669,161 @@ describe('handleVaultSignAction (tron)', () => {
       'home:vault_sign_success',
     );
     expect(ctx.clearVaultSigningState).toHaveBeenCalled();
+    // the pin confirmed on screen was saved with the signature
+    expect(getVaultPin(pinKey)).toMatchObject({ hash: SINGLE.hash });
   });
 
-  it('wallet_only: replies without a key signature', async () => {
+  const rejection = (ctx: ReturnType<typeof baseCtx>) =>
+    ctx.postAction.mock.calls.map(
+      (c) =>
+        [
+          c[0] as string,
+          (JSON.parse(c[1] as string) as { errorCode?: string }).errorCode,
+        ] as const,
+    );
+
+  it('refuses a request without a vault descriptor (nothing decrypted)', async () => {
+    const ctx = baseCtx({
+      vaultSigningData: vaultData({
+        vaultDescriptor: undefined,
+        vaultDescriptorHash: undefined,
+      }) as never,
+      tronDecodeState: ok,
+    });
+    await signShown(ctx, digest);
+    expect(keychain).not.toHaveBeenCalled();
+    expect(rejection(ctx)).toEqual([
+      ['enterprisevaultsignrejected', 'VAULT_DESCRIPTOR_MISSING'],
+    ]);
+  });
+
+  it('refuses a vault that was not confirmed on this device', async () => {
+    resetAllVaultPins();
+    const ctx = baseCtx({
+      vaultSigningData: vaultData() as never,
+      tronDecodeState: ok,
+    });
+    await signShown(ctx, digest);
+    expect(rejection(ctx)).toEqual([
+      ['enterprisevaultsignrejected', 'VAULT_PIN_REFUSED'],
+    ]);
+    expect(getVaultPin(pinKey)).toBeNull();
+  });
+
+  it('refuses a forged, CREATE2-self-consistent signer set that still contains this Key (no signature, no pin)', async () => {
+    // The relay keeps this device's leaf, swaps the co-signers for its own
+    // and lowers the threshold: vault = predict(forged) is self-consistent
+    // and this Key IS one of its signers — only the descriptor binding
+    // tells it is not the confirmed vault.
+    const kk = T.localSigner(leafPriv(MNEMONIC_KK, E.orgIndex, 0, 0)).address;
+    const forged = T.buildConfig(
+      [kk, T.addressFromBytes20(new Uint8Array(20).fill(0x77))],
+      1,
+    );
+    const forgedVault = T.deriveVault(VECTOR_NETWORK, forged).address;
+    const forgedDigest = T.to0x(
+      T.opDigest(VECTOR_NETWORK.chainId, forgedVault, op),
+    );
+    const ctx = baseCtx({
+      vaultSigningData: vaultData({
+        rawUnsignedTx: forgedDigest,
+        tronOp: {
+          network: 'ssp-vectors',
+          vault: forgedVault,
+          signers: forged.signers,
+          threshold: forged.threshold,
+          op: T.opToJson(op),
+        },
+      }) as never,
+      // even a forged 'ok' verdict for it must not be enough
+      tronDecodeState: {
+        status: 'ok' as const,
+        reasons: [],
+        digest: forgedDigest,
+      },
+    });
+    await signShown(ctx, forgedDigest);
+    expect(
+      ctx.postAction.mock.calls.filter((c) => c[0] === 'enterprisevaultsigned'),
+    ).toEqual([]);
+    expect(ctx.displayMessage).toHaveBeenCalledWith(
+      'error',
+      expect.stringMatching(/not this vault's/),
+      8000,
+    );
+    // nothing was signed, so the on-screen confirmation was not saved
+    expect(getVaultPin(pinKey)).toBeNull();
+  });
+
+  it('refuses the right signers under a wrong threshold', async () => {
+    const lowVault = T.deriveVault(VECTOR_NETWORK, {
+      signers: [...E.signers],
+      threshold: 1,
+    }).address;
+    const lowDigest = T.to0x(T.opDigest(VECTOR_NETWORK.chainId, lowVault, op));
+    const ctx = baseCtx({
+      vaultSigningData: vaultData({
+        rawUnsignedTx: lowDigest,
+        tronOp: {
+          network: 'ssp-vectors',
+          vault: lowVault,
+          signers: E.signers,
+          threshold: 1,
+          op: T.opToJson(op),
+        },
+      }) as never,
+      tronDecodeState: {
+        status: 'ok' as const,
+        reasons: [],
+        digest: lowDigest,
+      },
+    });
+    await signShown(ctx, lowDigest);
+    expect(
+      ctx.postAction.mock.calls.filter((c) => c[0] === 'enterprisevaultsigned'),
+    ).toEqual([]);
+  });
+
+  it('refuses a request that names another signing mode than the pinned vault', async () => {
     const ctx = baseCtx({
       vaultSigningData: vaultData({ signingMode: 'wallet_only' }) as never,
+      tronDecodeState: ok,
+    });
+    await signShown(ctx, digest);
+    expect(rejection(ctx)).toEqual([
+      ['enterprisevaultsignrejected', 'VAULT_DESCRIPTOR_INVALID'],
+    ]);
+  });
+
+  it('wallet_only vault: verified, replies without a key signature', async () => {
+    // the same three leaves, held by the WALLETS: the same vault address
+    const walletOnly = buildTronDescriptor({
+      members: SINGLE_MEMBERS.map((m) => ({
+        ...m,
+        xpubWallet: m.xpubKey,
+        xpubKey: null,
+      })),
+      signingMode: 'wallet_only',
+      requiredSigners: 2,
+      vaultId: '66f1a00000000000000000e4',
+    });
+    stageVaultPinConfirmation(
+      vaultPinKey(walletOnly.descriptor.orgId, walletOnly.descriptor.vaultId),
+      walletOnly.hash,
+    );
+    const ctx = baseCtx({
+      vaultSigningData: vaultData({
+        signingMode: 'wallet_only',
+        vaultDescriptor: walletOnly.descriptor,
+        vaultDescriptorHash: walletOnly.hash,
+      }) as never,
       tronDecodeState: ok,
     });
     await signShown(ctx, digest);
     const reply = JSON.parse(
       (ctx.postAction.mock.calls[0] as [string, string])[1],
     ) as Record<string, string>;
+    expect(ctx.postAction.mock.calls[0][0]).toBe('enterprisevaultsigned');
     expect(Object.keys(reply).sort()).toEqual(['keyPubKey', 'requestId']);
   });
 

@@ -657,6 +657,13 @@ export interface TronSelfPayAccount {
   minimumSun: string;
   minimum: string;
   sufficient: boolean;
+  /**
+   * Worst case this account can be charged (TRX): the `fee_limit` of the
+   * one transaction that executes the operation, and of the two when the
+   * vault contract must be deployed first. A cap, not the expected cost.
+   */
+  maxFee: string;
+  maxFeeWithDeploy: string;
 }
 
 export interface TronOpView {
@@ -954,7 +961,95 @@ export async function tronSelfPayAccount(
     minimumSun: TRON_SELF_PAY_MIN_BALANCE_SUN.toString(),
     minimum: formatTronUnits(TRON_SELF_PAY_MIN_BALANCE_SUN, TRX_DECIMALS),
     sufficient: balance !== null && balance >= TRON_SELF_PAY_MIN_BALANCE_SUN,
+    maxFee: formatTronUnits(TRON_SELF_PAY_FEE_LIMIT_SUN, TRX_DECIMALS),
+    maxFeeWithDeploy: formatTronUnits(
+      TRON_SELF_PAY_FEE_LIMIT_SUN * 2n,
+      TRX_DECIMALS,
+    ),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Self-pay submissions (retry safety)
+// ---------------------------------------------------------------------------
+//
+// A self-paid transaction that was broadcast but not seen confirmed within
+// the polling window may still land. Before the same deployment / operation
+// is submitted again, the earlier transaction is looked up: confirmed → its
+// result is used; still inside its expiration → nothing new is sent; expired
+// and never seen → it can no longer land and a new one may be sent. The
+// records hold no secrets (a public txid and its expiration).
+
+export const TRON_SELF_PAY_SUBMISSIONS_KEY = 'tronSelfPaySubmissions';
+const TRON_SELF_PAY_SUBMISSIONS_MAX = 32;
+const TRON_SELF_PAY_SUBMISSION_KEEP_MS = 86400000;
+
+export interface TronSelfPaySubmission {
+  /** `deploy:{chain}:{vault}` or `execute:{chain}:{digest}`. */
+  key: string;
+  txid: string;
+  /** The transaction's own expiration (ms): past it, it can never land. */
+  expirationMs: number;
+}
+
+function isSelfPaySubmission(v: unknown): v is TronSelfPaySubmission {
+  return (
+    isPlainObject(v) &&
+    typeof v.key === 'string' &&
+    typeof v.txid === 'string' &&
+    /^[0-9a-f]{64}$/.test(v.txid) &&
+    Number.isSafeInteger(v.expirationMs)
+  );
+}
+
+function readSelfPaySubmissions(): TronSelfPaySubmission[] {
+  try {
+    const parsed: unknown = JSON.parse(
+      storage.getString(TRON_SELF_PAY_SUBMISSIONS_KEY) || '[]',
+    );
+    return Array.isArray(parsed) ? parsed.filter(isSelfPaySubmission) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function readTronSelfPaySubmission(
+  key: string,
+): TronSelfPaySubmission | null {
+  return readSelfPaySubmissions().find((e) => e.key === key) ?? null;
+}
+
+/** Throws when the record does not read back (nothing is then broadcast). */
+export function writeTronSelfPaySubmission(
+  submission: TronSelfPaySubmission,
+  nowMs: number = Date.now(),
+): void {
+  const kept = readSelfPaySubmissions().filter(
+    (e) =>
+      e.key !== submission.key &&
+      e.expirationMs + TRON_SELF_PAY_SUBMISSION_KEEP_MS >= nowMs,
+  );
+  kept.push(submission);
+  storage.set(
+    TRON_SELF_PAY_SUBMISSIONS_KEY,
+    JSON.stringify(kept.slice(-TRON_SELF_PAY_SUBMISSIONS_MAX)),
+  );
+  if (readTronSelfPaySubmission(submission.key)?.txid !== submission.txid) {
+    throw new Error(
+      'SSP Key could not save its record of this TRON transaction; nothing was sent',
+    );
+  }
+}
+
+export function clearTronSelfPaySubmission(key: string): void {
+  try {
+    storage.set(
+      TRON_SELF_PAY_SUBMISSIONS_KEY,
+      JSON.stringify(readSelfPaySubmissions().filter((e) => e.key !== key)),
+    );
+  } catch {
+    // best effort: a stale record only delays a retry until it expires
+  }
 }
 
 export function tronNowSeconds(): bigint {
@@ -1008,8 +1103,23 @@ export interface TronCosignedOp {
   deadline: number;
   /** opDigest (`0x` + 64 hex) of the co-signed Op; absent in older records. */
   digest?: string;
+  /**
+   * Every Op digest this device co-signed under this (vault, nonce): a
+   * re-send or a cancellation reuses the nonce, and any ONE of them may be
+   * the one that executes.
+   */
+  digests?: string[];
+  /**
+   * Transaction ids this device was told (relay) or computed itself
+   * (self-pay) for those Ops. Only HINTS where to look for the vault's
+   * `Executed` event; never trusted by themselves.
+   */
+  txids?: string[];
   recordedAtMs: number;
 }
+
+/** At most this many digests / txids are kept per record (oldest dropped). */
+const TRON_COSIGNED_OP_LIST_MAX = 8;
 
 /** The co-signed-Op records cannot be read: fail closed (see readCosignedOps). */
 export class TronCosignedOpsUnreadableError extends Error {
@@ -1020,15 +1130,38 @@ export class TronCosignedOpsUnreadableError extends Error {
 }
 
 const DIGEST_RE = /^0x[0-9a-f]{64}$/;
+const TXID_HEX_RE = /^[0-9a-f]{64}$/;
+const COSIGNED_OP_REQUIRED_KEYS = [
+  'chain',
+  'deadline',
+  'nonce',
+  'recordedAtMs',
+  'vault',
+];
+const COSIGNED_OP_OPTIONAL_KEYS = ['digest', 'digests', 'txids'];
+
+function isHexList(v: unknown, re: RegExp): v is string[] {
+  return (
+    Array.isArray(v) &&
+    v.length <= TRON_COSIGNED_OP_LIST_MAX &&
+    v.every((x) => typeof x === 'string' && re.test(x))
+  );
+}
 
 function isCosignedOp(v: unknown): v is TronCosignedOp {
   if (!isPlainObject(v)) return false;
-  const keys = Object.keys(v).sort().join(',');
+  const keys = Object.keys(v);
   return (
-    (keys === 'chain,deadline,nonce,recordedAtMs,vault' ||
-      (keys === 'chain,deadline,digest,nonce,recordedAtMs,vault' &&
-        typeof v.digest === 'string' &&
-        DIGEST_RE.test(v.digest))) &&
+    COSIGNED_OP_REQUIRED_KEYS.every((k) => keys.includes(k)) &&
+    keys.every(
+      (k) =>
+        COSIGNED_OP_REQUIRED_KEYS.includes(k) ||
+        COSIGNED_OP_OPTIONAL_KEYS.includes(k),
+    ) &&
+    (v.digest === undefined ||
+      (typeof v.digest === 'string' && DIGEST_RE.test(v.digest))) &&
+    (v.digests === undefined || isHexList(v.digests, DIGEST_RE)) &&
+    (v.txids === undefined || isHexList(v.txids, TXID_HEX_RE)) &&
     typeof v.chain === 'string' &&
     T.isValidAddress(v.vault) &&
     typeof v.nonce === 'string' &&
@@ -1139,6 +1272,10 @@ export function recordTronCosignedOp(
     // The same nonce co-signed twice: the later deadline governs.
     deadline: prev ? Math.max(prev.deadline, deadline) : deadline,
     digest: op.digest,
+    // Every Op co-signed under this nonce stays known: whichever of them
+    // executes is what clears the record.
+    digests: appendCapped(cosignedDigests(prev), op.digest),
+    ...(prev?.txids ? { txids: prev.txids } : {}),
     recordedAtMs: nowMs,
   });
   writeCosignedOps(next);
@@ -1156,6 +1293,46 @@ export function recordTronCosignedOp(
       'bad_policy',
       'SSP Key could not save its record of this TRON payment; nothing was signed',
     );
+  }
+}
+
+/** Every Op digest known for a record (new and older record shapes). */
+function cosignedDigests(e: TronCosignedOp | undefined): string[] {
+  if (!e) return [];
+  const out = [...(e.digests ?? [])];
+  if (e.digest && !out.includes(e.digest)) out.push(e.digest);
+  return out;
+}
+
+function appendCapped(list: string[], value: string): string[] {
+  const out = list.filter((x) => x !== value);
+  out.push(value);
+  return out.slice(-TRON_COSIGNED_OP_LIST_MAX);
+}
+
+/**
+ * Remember a transaction id for a co-signed Op (the relay's reply, or the
+ * self-pay transaction this device built). Best effort and never throws: the
+ * id is only a hint where the `Executed` event may be found.
+ */
+export function noteTronCosignedOpTxid(
+  chain: string,
+  vault: string,
+  nonce: bigint,
+  txid: string,
+  nowMs: number = Date.now(),
+): void {
+  try {
+    const id = txid.toLowerCase();
+    if (!TXID_HEX_RE.test(id)) return;
+    const list = readCosignedOps(nowMs);
+    const n = nonce.toString();
+    const at = list.findIndex((e) => sameOp(e, chain, vault, n));
+    if (at < 0) return;
+    list[at] = { ...list[at], txids: appendCapped(list[at].txids ?? [], id) };
+    writeCosignedOps(list);
+  } catch {
+    // unreadable records: nothing to annotate (signing fails closed anyway)
   }
 }
 
@@ -1205,11 +1382,188 @@ export function tronNonceUsedLookup(
     (await client.hasCode(vault)) ? client.isNonceUsed(vault, nonce) : false;
 }
 
+/** topic0 of the vault's `Executed(bytes32,uint256,address,uint256)` event. */
+export const TRON_EXECUTED_TOPIC = T.bytesToHex(
+  T.keccak256(T.utf8('Executed(bytes32,uint256,address,uint256)')),
+);
+
+/** What is asked about a co-signed record when its nonce reads as used. */
+export interface TronExecutionQuery {
+  vault: string;
+  nonce: bigint;
+  /** `0x` + 64 hex, lowercase: every Op co-signed under this nonce. */
+  digests: string[];
+  /** Transaction ids to look at first (hints). */
+  txids: string[];
+}
+
+const strip0x = (hex: string): string =>
+  (hex.startsWith('0x') || hex.startsWith('0X')
+    ? hex.slice(2)
+    : hex
+  ).toLowerCase();
+
 /**
- * Drop every live record of `vault` (other than `exceptNonce`) whose nonce
- * this device's node shows used on-chain, and every expired record. Returns
- * the records of `vault` under another nonce that are still outstanding.
- * Throws when the records are unreadable or a lookup fails (fail closed).
+ * True when a transaction receipt (`gettransactioninfobyid` raw JSON) carries
+ * the VAULT's own `Executed` event for one of `digests` under `nonce`: the
+ * log is emitted by the vault address, topic0 is the event, topic1 the Op
+ * digest and topic2 the nonce.
+ */
+export function tronReceiptShowsExecuted(
+  raw: unknown,
+  query: Pick<TronExecutionQuery, 'vault' | 'nonce' | 'digests'>,
+): boolean {
+  if (!isPlainObject(raw) || !Array.isArray(raw.log)) return false;
+  const vault20 = strip0x(T.toHex20(query.vault));
+  const digests = new Set(query.digests.map(strip0x));
+  return raw.log.some((entry: unknown) => {
+    if (!isPlainObject(entry) || typeof entry.address !== 'string') {
+      return false;
+    }
+    // 20-byte hex, sometimes with the 0x41 prefix byte
+    const address = strip0x(entry.address).slice(-40);
+    const topics: unknown[] = Array.isArray(entry.topics) ? entry.topics : [];
+    if (
+      address !== vault20 ||
+      topics.length < 3 ||
+      !topics.every((t) => typeof t === 'string' && /^[0-9a-fA-F]{64}$/.test(t))
+    ) {
+      return false;
+    }
+    const [topic0, digest, nonce] = topics as string[];
+    return (
+      topic0.toLowerCase() === TRON_EXECUTED_TOPIC &&
+      digests.has(digest.toLowerCase()) &&
+      BigInt(`0x${nonce}`) === query.nonce
+    );
+  });
+}
+
+/** GET `url` as text, bounded by the node timeout (headers and body). */
+async function timedTronGet(url: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TRON_NODE_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** How many indexed `Executed` transactions are checked per record. */
+const TRON_EXECUTED_CANDIDATES_MAX = 20;
+
+/**
+ * Transaction ids of the vault's recent `Executed` events from the TronGrid
+ * event index (`api-…/v1/contracts/{vault}/events`). Hints only — every id is
+ * then checked against the node's receipt. Rows that name another digest are
+ * skipped.
+ */
+export async function fetchTronExecutedTxids(
+  chain: string,
+  vault: string,
+  digests: string[],
+  getText: (url: string) => Promise<string> = timedTronGet,
+): Promise<string[]> {
+  const body: unknown = JSON.parse(
+    await getText(
+      `https://${backends()[chain].api}/v1/contracts/${vault}/events?event_name=Executed&limit=50&order_by=block_timestamp,desc`,
+    ),
+  );
+  const rows: unknown[] =
+    isPlainObject(body) && Array.isArray(body.data) ? body.data : [];
+  const wanted = new Set(digests.map(strip0x));
+  const out: string[] = [];
+  for (const row of rows) {
+    if (!isPlainObject(row) || row.event_name !== 'Executed') continue;
+    const txid =
+      typeof row.transaction_id === 'string'
+        ? row.transaction_id.toLowerCase()
+        : '';
+    if (!TXID_HEX_RE.test(txid) || out.includes(txid)) continue;
+    const named = isPlainObject(row.result) ? row.result.digest : undefined;
+    if (typeof named === 'string' && !wanted.has(strip0x(named))) continue;
+    out.push(txid);
+  }
+  return out;
+}
+
+/**
+ * The evidence a record is cleared by (CHN-9): a successful transaction
+ * whose receipt, read from this device's TRON node, carries the vault's
+ * `Executed` event for one of the co-signed digests under this nonce. The
+ * transaction ids come from the record (hints) and from the event index; an
+ * index that cannot be read simply yields no evidence (the record stays).
+ */
+export function tronExecutedLookup(
+  client: Pick<TronHttpClient, 'getTransactionInfo'>,
+  listExecutedTxids: (vault: string, digests: string[]) => Promise<string[]>,
+): (query: TronExecutionQuery) => Promise<boolean> {
+  return async (query) => {
+    const seen = new Set<string>();
+    const shows = async (txid: string): Promise<boolean> => {
+      const id = txid.toLowerCase();
+      if (!TXID_HEX_RE.test(id) || seen.has(id)) return false;
+      seen.add(id);
+      try {
+        const info = await client.getTransactionInfo(id);
+        return (
+          info !== null &&
+          info.result === 'SUCCESS' &&
+          tronReceiptShowsExecuted(info.raw, query)
+        );
+      } catch {
+        return false;
+      }
+    };
+    for (const txid of query.txids) {
+      if (await shows(txid)) return true;
+    }
+    let listed: string[] = [];
+    try {
+      listed = await listExecutedTxids(query.vault, query.digests);
+    } catch {
+      listed = [];
+    }
+    for (const txid of listed.slice(0, TRON_EXECUTED_CANDIDATES_MAX)) {
+      if (await shows(txid)) return true;
+    }
+    return false;
+  };
+}
+
+/** Both chain lookups of the co-signed-Op gate, on this device's backends. */
+export function tronCosignedOpChainView(
+  chain: string,
+  client: TronHttpClient = tronHttpClient(chain),
+): {
+  isNonceUsed: (vault: string, nonce: bigint) => Promise<boolean>;
+  hasExecuted: (query: TronExecutionQuery) => Promise<boolean>;
+} {
+  return {
+    isNonceUsed: tronNonceUsedLookup(client),
+    hasExecuted: tronExecutedLookup(client, (vault, digests) =>
+      fetchTronExecutedTxids(chain, vault, digests),
+    ),
+  };
+}
+
+/**
+ * Drop every expired record, and every live record of `vault` (other than
+ * `exceptNonce`) that this device's node shows EXECUTED: its nonce reads as
+ * used AND a successful transaction carries the vault's `Executed` event for
+ * one of the digests this device co-signed under that nonce. A bare "nonce
+ * used" answer never clears a record — one wrong, lagging or forged answer
+ * must not re-open the double payment; such a record stays (and keeps
+ * blocking another nonce) until its deadline passes. Returns the records of
+ * `vault` under another nonce that are still outstanding. Throws when the
+ * records are unreadable or the nonce lookup fails (fail closed).
  */
 export async function pruneTronCosignedOps(opts: {
   chain: string;
@@ -1218,6 +1572,7 @@ export async function pruneTronCosignedOps(opts: {
   /** unix seconds */
   now?: bigint;
   isNonceUsed: (vault: string, nonce: bigint) => Promise<boolean>;
+  hasExecuted: (query: TronExecutionQuery) => Promise<boolean>;
 }): Promise<TronCosignedOp[]> {
   const nowSec = opts.now ?? tronNowSeconds();
   const nowMs = Number(nowSec) * 1000;
@@ -1232,7 +1587,20 @@ export async function pruneTronCosignedOps(opts: {
   const used = new Set<TronCosignedOp>();
   for (const e of candidates) {
     // A failed lookup throws: fail closed.
-    if (await opts.isNonceUsed(e.vault, BigInt(e.nonce))) used.add(e);
+    if (!(await opts.isNonceUsed(e.vault, BigInt(e.nonce)))) continue;
+    const digests = cosignedDigests(e);
+    // Older records carry no digest: nothing can be matched, they expire.
+    if (digests.length === 0) continue;
+    if (
+      await opts.hasExecuted({
+        vault: e.vault,
+        nonce: BigInt(e.nonce),
+        digests,
+        txids: e.txids ?? [],
+      })
+    ) {
+      used.add(e);
+    }
   }
   const keep = live.filter((e) => !used.has(e));
   if (keep.length !== list.length) {
@@ -1263,6 +1631,7 @@ export async function assertNoOutstandingTronOp(opts: {
   /** unix seconds */
   now?: bigint;
   isNonceUsed: (vault: string, nonce: bigint) => Promise<boolean>;
+  hasExecuted: (query: TronExecutionQuery) => Promise<boolean>;
 }): Promise<void> {
   let still: TronCosignedOp[];
   try {
@@ -1272,6 +1641,7 @@ export async function assertNoOutstandingTronOp(opts: {
       exceptNonce: opts.nonce.toString(),
       now: opts.now,
       isNonceUsed: opts.isNonceUsed,
+      hasExecuted: opts.hasExecuted,
     });
   } catch (error) {
     if (error instanceof TronCosignedOpsUnreadableError) {

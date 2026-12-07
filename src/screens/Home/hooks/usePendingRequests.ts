@@ -33,6 +33,7 @@ import {
   evaluateVaultDescriptor,
   fluxNodeRequestFingerprint,
   vaultSolBinding,
+  vaultTronBinding,
   type OwnVaultIdentity,
   type VaultDescriptorVerdict,
 } from '../../../lib/vaultDescriptorGate';
@@ -53,6 +54,7 @@ import {
 } from '../../../lib/userOpVerify';
 import {
   applyVaultTronDecode,
+  type TronVaultBinding,
   type TronVaultDecodeState,
 } from '../../../lib/tronVault';
 import { isTronChainLive } from '../../../lib/tron';
@@ -651,6 +653,19 @@ export function usePendingRequests(
       // path below. Offline except for the TRX/USD rate behind the fee
       // cap; seq-guarded like the sol decode; the decoded view is bound to
       // this request (CHN-5).
+      // VD-4: the Op must come from the vault the pinned descriptor
+      // derives at this address index (signers, threshold, address). A
+      // vault that cannot be derived (TRON not live) blocks approval.
+      let tronBinding: TronVaultBinding;
+      try {
+        tronBinding = vaultTronBinding(vaultDescriptor, vaultAddressIndex);
+      } catch (error) {
+        const reason =
+          error instanceof Error ? error.message : 'not a TRON vault';
+        setDecodedVaultTx(failed(reason));
+        setTronDecodeState({ status: 'failed', reasons: [reason] });
+        return;
+      }
       void applyVaultTronDecode(
         data,
         (tx) => {
@@ -664,6 +679,7 @@ export function usePendingRequests(
           }
         },
         getCryptoUsdRate,
+        tronBinding,
       );
     } else {
       // UTXO: decode from raw TX hex, pass first input scripts for sender derivation

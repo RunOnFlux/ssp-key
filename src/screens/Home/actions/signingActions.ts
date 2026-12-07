@@ -20,6 +20,8 @@ import {
   TronBroadcastUnknownError,
   TronRelayRefusedError,
   TronSelfPayBalanceError,
+  TronSelfPayNonceUsedError,
+  TronSelfPayPendingError,
 } from '../../../lib/constructTx';
 import {
   TRON_SELF_PAY_MIN_BALANCE_SUN,
@@ -27,8 +29,8 @@ import {
   assertNoOutstandingTronOp,
   formatTronUnits,
   parseTronOpPayload,
+  tronCosignedOpChainView,
   tronHttpClient,
-  tronNonceUsedLookup,
   tronNetwork,
   type TronApprovedSummary,
 } from '../../../lib/tron';
@@ -357,7 +359,7 @@ export const approveTransaction = async (
           chain,
           vault: tronPayload.vault,
           nonce: tronPayload.op.nonce,
-          isNonceUsed: tronNonceUsedLookup(tronHttpClient(chain)),
+          ...tronCosignedOpChainView(chain, tronHttpClient(chain)),
         });
         ttxid = await cosignAndBroadcastTRON({
           chain,
@@ -369,6 +371,11 @@ export const approveTransaction = async (
           keyPrivKeyHex: keyPair.privKey,
           network: tronNetwork(chain),
           relayHost: sspConfig().relay,
+          // RA-2: the sponsored broadcast is WK-authenticated ('action'),
+          // like POST /v1/sol/broadcast
+          wkIdentity: sspWalletKeyInternalIdentity,
+          createAuth: (body) =>
+            createWkAuth('action', sspWalletKeyInternalIdentity, body),
         });
       } catch (error) {
         if (error instanceof TronRelayRefusedError) {
@@ -398,6 +405,17 @@ export const approveTransaction = async (
             t('home:err_tron_broadcast_unknown', {
               message: error.relayMessage || error.message,
             }),
+          );
+        }
+        if (error instanceof TronSelfPayPendingError) {
+          // An earlier submission may still land: nothing new was sent.
+          throw new Error(
+            t('home:err_tron_self_pay_pending', { txid: error.txid }),
+          );
+        }
+        if (error instanceof TronSelfPayNonceUsedError) {
+          throw new Error(
+            t('home:err_tron_self_pay_nonce_used', { nonce: error.nonce }),
           );
         }
         if (error instanceof TronSelfPayBalanceError) {

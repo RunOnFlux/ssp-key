@@ -13,7 +13,10 @@ import * as T from '@runonflux/tron-multisig';
 import {
   TronBroadcastUnknownError,
   TronRelayRefusedError,
+  RelayAuthUnavailableError,
   TronSelfPayBalanceError,
+  TronSelfPayNonceUsedError,
+  TronSelfPayPendingError,
   assertTronSelfPayTransaction,
   cosignAndBroadcastTRON,
   postTronBroadcast,
@@ -24,6 +27,7 @@ import {
 } from '../../src/lib/transactions';
 import {
   TRON_COSIGNED_OPS_STORAGE_KEY,
+  TRON_SELF_PAY_SUBMISSIONS_KEY,
   TRON_SELF_PAY_FEE_LIMIT_SUN,
   generateAddressKeypairTRON,
   outstandingTronCosignedOps,
@@ -105,9 +109,34 @@ function cosign(
     network: VECTOR_NETWORK,
     relayHost: RELAY,
     now: VECTOR_NOW,
+    wkIdentity: WK_IDENTITY,
+    createAuth: wkAuth,
     ...overrides,
   });
 }
+
+const WK_IDENTITY = 'bc1qtestwkidentity';
+/**
+ * WK 'action' auth as Home.createWkAuth builds it: the signed message names
+ * the action and identity and binds the sha256 of the exact body it is given.
+ */
+const sha256Hex = (text: string) =>
+  (require('crypto') as typeof import('crypto'))
+    .createHash('sha256')
+    .update(text)
+    .digest('hex');
+const wkAuth = jest.fn((body: Record<string, unknown>) =>
+  Promise.resolve({
+    signature: 'sig-base64',
+    message: JSON.stringify({
+      action: 'action',
+      identity: body.wkIdentity,
+      data: sha256Hex(JSON.stringify(body)),
+    }),
+    publicKey: '02'.padEnd(66, 'a'),
+    witnessScript: '5221aa52ae',
+  }),
+);
 
 function opWith(p: Partial<Parameters<typeof T.buildOp>[0]>): T.Op {
   return T.buildOp({
@@ -206,6 +235,8 @@ describe('decodeTransactionForApproval (tron)', () => {
       balanceSun: '30000000',
       balance: '30',
       minimumSun: '25000000',
+      maxFee: '150',
+      maxFeeWithDeploy: '300',
       minimum: '25',
       sufficient: true,
     });
@@ -265,13 +296,117 @@ describe('cosignAndBroadcastTRON (sponsored)', () => {
     ];
     expect(url).toBe(`https://${RELAY}/v1/tron/broadcast`);
     expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body as string)).toEqual({
+    const posted = JSON.parse(init.body as string) as Record<string, unknown>;
+    const payload = {
       chain: 'tron',
       signers: V.consumer.leaves['0-0'].signers,
       threshold: 2,
       op: V.consumerOp.op,
       // [wallet, key]: the key half is the vector signature byte for byte
       signatures: [V.consumerOp.walletSignature, V.consumerOp.keySignature],
+      wkIdentity: WK_IDENTITY,
+    };
+    // RA-2: exactly the contract body + wkIdentity + the WK auth fields
+    expect(posted).toEqual({
+      ...payload,
+      signature: 'sig-base64',
+      message: expect.any(String),
+      publicKey: '02'.padEnd(66, 'a'),
+      witnessScript: '5221aa52ae',
+    });
+    expect(Object.keys(posted).sort()).toEqual(
+      [
+        'chain',
+        'message',
+        'op',
+        'publicKey',
+        'signatures',
+        'signers',
+        'signature',
+        'threshold',
+        'witnessScript',
+        'wkIdentity',
+      ].sort(),
+    );
+    // the auth is bound to the body: it was computed over exactly what is
+    // posted (minus the auth fields themselves), under action 'action'
+    const { signature, message, publicKey, witnessScript, ...signedOver } =
+      posted;
+    void signature;
+    void publicKey;
+    void witnessScript;
+    expect(signedOver).toEqual(payload);
+    expect(JSON.parse(message as string)).toEqual({
+      action: 'action',
+      identity: WK_IDENTITY,
+      data: sha256Hex(JSON.stringify(signedOver)),
+    });
+    expect(wkAuth).toHaveBeenCalledWith(payload);
+  });
+
+  describe('WK auth is mandatory for the sponsored broadcast (fail closed)', () => {
+    beforeEach(() => storage.set(TRON_COSIGNED_OPS_STORAGE_KEY, '[]'));
+    const nothingLeft = (fetchImpl: jest.Mock) => {
+      expect(fetchImpl).not.toHaveBeenCalled();
+      // nothing left the device, so nothing is recorded as outstanding
+      expect(
+        outstandingTronCosignedOps(TRON, V.consumerOp.vault, VECTOR_NOW),
+      ).toEqual([]);
+    };
+
+    it.each([
+      ['no wkIdentity', { wkIdentity: undefined }],
+      ['an empty wkIdentity', { wkIdentity: '' }],
+      ['no auth builder', { createAuth: undefined }],
+      [
+        'an auth builder that yields nothing',
+        {
+          createAuth: () => Promise.resolve(null),
+        },
+      ],
+      [
+        'an auth builder that fails',
+        {
+          createAuth: () => Promise.reject(new Error('keychain locked')),
+        },
+      ],
+      [
+        'partial auth fields',
+        {
+          createAuth: () => Promise.resolve({ signature: 's', message: 'm' }),
+        },
+      ],
+    ])('%s: nothing is posted', async (_name, over) => {
+      const fetchImpl = relayReply({ status: 'success', data: { txid: TXID } });
+      await expect(cosign({ fetchImpl, ...(over as object) })).rejects.toThrow(
+        RelayAuthUnavailableError,
+      );
+      nothingLeft(fetchImpl);
+    });
+
+    it('an auth builder cannot overwrite or add body fields', async () => {
+      const fetchImpl = relayReply({ status: 'success', data: { txid: TXID } });
+      await cosign({
+        fetchImpl,
+        createAuth: () =>
+          Promise.resolve({
+            signature: 's',
+            message: 'm',
+            publicKey: 'p',
+            chain: 'tronNile',
+            op: {},
+            wkIdentity: 'someone-else',
+            extra: 1,
+          }),
+      });
+      const posted = JSON.parse(
+        (fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1]
+          .body as string,
+      ) as Record<string, unknown>;
+      expect(posted.chain).toBe('tron');
+      expect(posted.op).toEqual(V.consumerOp.op);
+      expect(posted.wkIdentity).toBe(WK_IDENTITY);
+      expect(posted).not.toHaveProperty('extra');
     });
   });
 
@@ -424,6 +559,11 @@ function fakeClient(opts: {
     waitForTransaction: jest.fn((txid: string) =>
       Promise.resolve({ id: txid, result: opts.result ?? 'SUCCESS' }),
     ),
+    // retry safety: the earlier transaction's receipt / the nonce state
+    getTransactionInfo: jest.fn<Promise<unknown>, [string]>(() =>
+      Promise.resolve(null),
+    ),
+    isNonceUsed: jest.fn(() => Promise.resolve(false)),
   };
   return { client, broadcasts };
 }
@@ -452,6 +592,9 @@ describe('self-pay (fee.amount == 0)', () => {
       client: client as never,
       sleep: () => Promise.resolve(),
       nowMs: () => 1789998000000n,
+      // self-pay never talks to the relay: it needs no WK auth at all
+      wkIdentity: undefined,
+      createAuth: undefined,
       fetchImpl: jest.fn(() => {
         throw new Error('the relay must not be used for self-pay');
       }) as unknown as typeof fetch,
@@ -556,6 +699,126 @@ describe('self-pay (fee.amount == 0)', () => {
   it('reports an on-chain failure with its txid', async () => {
     const { client } = fakeClient({ hasCode: true, result: 'REVERT' });
     await expect(run(client)).rejects.toThrow(/failed on-chain: REVERT/);
+  });
+
+  describe('retry after a poll timeout', () => {
+    const NOW_MS = 1789998000000n;
+    const timeout = () =>
+      Promise.reject(new T.RpcError('transaction not found after 40 attempts'));
+    beforeEach(() => {
+      storage.set(TRON_COSIGNED_OPS_STORAGE_KEY, '[]');
+      storage.set(TRON_SELF_PAY_SUBMISSIONS_KEY, '[]');
+    });
+    /** First attempt: the execute is broadcast, its confirmation is not seen. */
+    const firstAttemptTimesOut = async () => {
+      const first = fakeClient({ hasCode: true });
+      first.client.waitForTransaction.mockImplementation(timeout);
+      await expect(run(first.client)).rejects.toThrow(/not found/);
+      expect(first.broadcasts).toHaveLength(1);
+      return T.decodeTransaction(first.broadcasts[0]).txid;
+    };
+
+    it('the first execute landed: the retry returns its txid and sends nothing', async () => {
+      const txid = await firstAttemptTimesOut();
+      const retry = fakeClient({ hasCode: true });
+      retry.client.getTransactionInfo.mockImplementation((id: string) =>
+        Promise.resolve(id === txid ? { id, result: 'SUCCESS' } : null),
+      );
+      await expect(run(retry.client)).resolves.toBe(txid);
+      expect(retry.client.getTransactionInfo).toHaveBeenCalledWith(txid);
+      expect(retry.broadcasts).toHaveLength(0);
+      expect(retry.client.triggerConstant).not.toHaveBeenCalled();
+    });
+
+    it('the first execute is still pending (not expired): nothing new is sent', async () => {
+      const txid = await firstAttemptTimesOut();
+      const retry = fakeClient({ hasCode: true });
+      const error = await run(retry.client).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TronSelfPayPendingError);
+      expect((error as TronSelfPayPendingError).txid).toBe(txid);
+      expect(retry.broadcasts).toHaveLength(0);
+    });
+
+    it('the first execute failed on-chain: reported, and the next retry may send again', async () => {
+      const txid = await firstAttemptTimesOut();
+      const retry = fakeClient({ hasCode: true });
+      retry.client.getTransactionInfo.mockImplementation((id: string) =>
+        Promise.resolve({ id, result: 'OUT_OF_ENERGY' }),
+      );
+      await expect(run(retry.client)).rejects.toThrow(
+        new RegExp(`${txid} failed on-chain: OUT_OF_ENERGY`),
+      );
+      expect(retry.broadcasts).toHaveLength(0);
+      const again = fakeClient({ hasCode: true });
+      await run(again.client);
+      expect(again.broadcasts).toHaveLength(1);
+    });
+
+    it('the first execute expired without landing: a new one is sent', async () => {
+      await firstAttemptTimesOut();
+      const retry = fakeClient({ hasCode: true });
+      // past the transaction's 60 s expiration + the 120 s clock-skew grace
+      const txid = await cosign({
+        rawTx: selfPayRaw,
+        approved,
+        client: retry.client as never,
+        sleep: () => Promise.resolve(),
+        nowMs: () => NOW_MS + 60000n + 120001n,
+      });
+      expect(retry.broadcasts).toHaveLength(1);
+      expect(txid).toBe(T.decodeTransaction(retry.broadcasts[0]).txid);
+    });
+
+    it('fails closed when the earlier transaction cannot be looked up', async () => {
+      await firstAttemptTimesOut();
+      const retry = fakeClient({ hasCode: true });
+      retry.client.getTransactionInfo.mockImplementation(() =>
+        Promise.reject(new Error('node down')),
+      );
+      await expect(run(retry.client)).rejects.toThrow('node down');
+      expect(retry.broadcasts).toHaveLength(0);
+    });
+
+    it('a nonce already used on-chain is never submitted again', async () => {
+      const { client, broadcasts } = fakeClient({ hasCode: true });
+      client.isNonceUsed.mockImplementation(() => Promise.resolve(true));
+      await expect(run(client)).rejects.toThrow(TronSelfPayNonceUsedError);
+      expect(broadcasts).toHaveLength(0);
+      // the signed Op was not even shown to the node's simulation
+      expect(client.triggerConstant).not.toHaveBeenCalled();
+    });
+
+    it('a pending deployment is not sent twice either', async () => {
+      const first = fakeClient({ hasCode: false });
+      first.client.waitForTransaction.mockImplementation(timeout);
+      await expect(run(first.client)).rejects.toThrow(/not found/);
+      expect(first.broadcasts).toHaveLength(1); // the deployment only
+      const retry = fakeClient({ hasCode: false });
+      await expect(run(retry.client)).rejects.toThrow(TronSelfPayPendingError);
+      expect(retry.broadcasts).toHaveLength(0);
+    });
+
+    it('a broadcast the node refuses outright leaves nothing pending', async () => {
+      const first = fakeClient({ hasCode: true });
+      first.client.broadcastHex.mockImplementation(() =>
+        Promise.reject(
+          new T.TronMultisigError('BROADCAST_FAILED', 'broadcast refused'),
+        ),
+      );
+      await expect(run(first.client)).rejects.toThrow(/broadcast refused/);
+      const retry = fakeClient({ hasCode: true });
+      await run(retry.client);
+      expect(retry.broadcasts).toHaveLength(1);
+    });
+
+    it('the execute txid is kept as a hint on the co-signed record', async () => {
+      const { client, broadcasts } = fakeClient({ hasCode: true });
+      await run(client);
+      expect(
+        outstandingTronCosignedOps(TRON, verified.vault.address, VECTOR_NOW)[0]
+          .txids,
+      ).toEqual([T.decodeTransaction(broadcasts[0]).txid]);
+    });
   });
 
   describe('assertTronSelfPayTransaction', () => {

@@ -21,6 +21,11 @@ import {
   recordTronCosignedOp,
   tronNonceUsedLookup,
   tronOutstandingOpWarning,
+  TRON_EXECUTED_TOPIC,
+  fetchTronExecutedTxids,
+  noteTronCosignedOpTxid,
+  tronExecutedLookup,
+  type TronExecutionQuery,
   generateMultisigAddressTRON,
   isTronChain,
   isTronLive,
@@ -586,6 +591,8 @@ describe('co-signed Ops that may still execute (CHN-9)', () => {
     isNonceUsed: (v: string, n: bigint) => Promise<boolean> = () =>
       Promise.resolve(false),
     now = NOW,
+    hasExecuted: (q: TronExecutionQuery) => Promise<boolean> = () =>
+      Promise.resolve(true),
   ) =>
     assertNoOutstandingTronOp({
       chain: 'tron',
@@ -593,6 +600,7 @@ describe('co-signed Ops that may still execute (CHN-9)', () => {
       nonce,
       now,
       isNonceUsed,
+      hasExecuted,
     });
 
   beforeEach(() => {
@@ -611,6 +619,7 @@ describe('co-signed Ops that may still execute (CHN-9)', () => {
         nonce: '7',
         deadline: Number(NOW + 1800n),
         digest: digestOf(7n),
+        digests: [digestOf(7n)],
         recordedAtMs: nowMs,
       },
     ]);
@@ -647,6 +656,7 @@ describe('co-signed Ops that may still execute (CHN-9)', () => {
         nonce: 1n,
         now: NOW,
         isNonceUsed: used,
+        hasExecuted: () => Promise.resolve(true),
       }),
     ).resolves.toBeUndefined();
     // past the deadline (+ the 120 s clock skew) it no longer blocks
@@ -662,12 +672,239 @@ describe('co-signed Ops that may still execute (CHN-9)', () => {
     ).toEqual([]);
   });
 
-  it('drops a record whose nonce is already used on-chain', async () => {
+  it('drops a record whose Op is shown EXECUTED on-chain (nonce used + its Executed event)', async () => {
     cosigned(7n);
+    const hasExecuted = jest.fn<Promise<boolean>, [TronExecutionQuery]>(() =>
+      Promise.resolve(true),
+    );
     await expect(
-      assertFor(8n, () => Promise.resolve(true)),
+      assertFor(8n, () => Promise.resolve(true), NOW, hasExecuted),
     ).resolves.toBeUndefined();
+    expect(hasExecuted).toHaveBeenCalledWith({
+      vault: VAULT,
+      nonce: 7n,
+      digests: [digestOf(7n)],
+      txids: [],
+    });
     expect(outstandingTronCosignedOps('tron', VAULT, NOW)).toEqual([]);
+  });
+
+  it('a bare "nonce used" answer never clears a record: without the Executed event it keeps blocking until its deadline', async () => {
+    cosigned(7n);
+    const lyingNode = () => Promise.resolve(true);
+    const noEvidence = jest.fn(() => Promise.resolve(false));
+    await expect(assertFor(8n, lyingNode, NOW, noEvidence)).rejects.toThrow(
+      /not confirmed on-chain/,
+    );
+    expect(noEvidence).toHaveBeenCalledTimes(1);
+    expect(outstandingTronCosignedOps('tron', VAULT, NOW)).toHaveLength(1);
+    // the evidence is not even asked for while the nonce reads unused
+    noEvidence.mockClear();
+    await expect(
+      assertFor(8n, () => Promise.resolve(false), NOW, noEvidence),
+    ).rejects.toThrow(TronVerifyError);
+    expect(noEvidence).not.toHaveBeenCalled();
+    // bounded: past the deadline (+ skew) the Op can no longer execute
+    await expect(
+      assertFor(8n, lyingNode, NOW + 1800n + 121n, noEvidence),
+    ).resolves.toBeUndefined();
+  });
+
+  it('a record without any digest (older build) is never cleared by a nonce answer', async () => {
+    storage.set(
+      TRON_COSIGNED_OPS_STORAGE_KEY,
+      JSON.stringify([
+        {
+          chain: 'tron',
+          vault: VAULT,
+          nonce: '7',
+          deadline: Number(NOW + 1800n),
+          recordedAtMs: nowMs,
+        },
+      ]),
+    );
+    const hasExecuted = jest.fn(() => Promise.resolve(true));
+    await expect(
+      assertFor(8n, () => Promise.resolve(true), NOW, hasExecuted),
+    ).rejects.toThrow(TronVerifyError);
+    expect(hasExecuted).not.toHaveBeenCalled();
+  });
+
+  it('keeps every digest co-signed under one nonce, and the txid hints', async () => {
+    cosigned(7n);
+    // a re-send / cancellation under the SAME nonce: another digest
+    recordTronCosignedOp(
+      {
+        chain: 'tron',
+        vault: VAULT,
+        nonce: 7n,
+        deadline: NOW + 1800n,
+        digest: digestOf(77n),
+      },
+      nowMs,
+    );
+    noteTronCosignedOpTxid('tron', VAULT, 7n, 'AB'.repeat(32), nowMs);
+    noteTronCosignedOpTxid('tron', VAULT, 7n, 'not-a-txid', nowMs);
+    noteTronCosignedOpTxid('tron', VAULT, 99n, 'cd'.repeat(32), nowMs); // no record
+    const hasExecuted = jest.fn<Promise<boolean>, [TronExecutionQuery]>(() =>
+      Promise.resolve(true),
+    );
+    await assertFor(8n, () => Promise.resolve(true), NOW, hasExecuted);
+    expect(hasExecuted).toHaveBeenCalledWith({
+      vault: VAULT,
+      nonce: 7n,
+      digests: [digestOf(7n), digestOf(77n)],
+      txids: ['ab'.repeat(32)],
+    });
+  });
+
+  describe('the Executed-event evidence', () => {
+    const DIGEST = digestOf(7n);
+    const TX = 'ab'.repeat(32);
+    const receipt = (over: {
+      address?: string;
+      topics?: string[];
+      result?: string;
+    }) => ({
+      result: over.result ?? 'SUCCESS',
+      raw: {
+        log: [
+          {
+            address: over.address ?? T.toHex20(VAULT).slice(2),
+            topics: over.topics ?? [
+              TRON_EXECUTED_TOPIC,
+              DIGEST.slice(2),
+              7n.toString(16).padStart(64, '0'),
+              '0'.repeat(64),
+            ],
+            data: '',
+          },
+        ],
+      },
+    });
+    const query = { vault: VAULT, nonce: 7n, digests: [DIGEST], txids: [TX] };
+    const lookup = (
+      info: unknown,
+      listed: () => Promise<string[]> = () => Promise.resolve([]),
+    ) => {
+      const getTransactionInfo = jest.fn(() => Promise.resolve(info));
+      return {
+        getTransactionInfo,
+        run: tronExecutedLookup(
+          { getTransactionInfo } as unknown as Parameters<
+            typeof tronExecutedLookup
+          >[0],
+          listed,
+        ),
+      };
+    };
+
+    it('topic0 is keccak256 of the event signature', () => {
+      expect(TRON_EXECUTED_TOPIC).toBe(
+        T.bytesToHex(
+          T.keccak256(T.utf8('Executed(bytes32,uint256,address,uint256)')),
+        ),
+      );
+    });
+
+    it("accepts the vault's own Executed log for the digest and nonce", async () => {
+      await expect(lookup(receipt({})).run(query)).resolves.toBe(true);
+      // 0x41-prefixed log address spelling
+      await expect(
+        lookup(receipt({ address: `41${T.toHex20(VAULT).slice(2)}` })).run(
+          query,
+        ),
+      ).resolves.toBe(true);
+    });
+
+    it.each([
+      ['a log of another contract', { address: T.toHex20(OTHER).slice(2) }],
+      [
+        'another digest',
+        {
+          topics: [
+            TRON_EXECUTED_TOPIC,
+            'ee'.repeat(32),
+            7n.toString(16).padStart(64, '0'),
+          ],
+        },
+      ],
+      [
+        'another nonce',
+        {
+          topics: [
+            TRON_EXECUTED_TOPIC,
+            DIGEST.slice(2),
+            8n.toString(16).padStart(64, '0'),
+          ],
+        },
+      ],
+      [
+        'another event',
+        {
+          topics: [
+            'ff'.repeat(32),
+            DIGEST.slice(2),
+            7n.toString(16).padStart(64, '0'),
+          ],
+        },
+      ],
+      ['a failed transaction', { result: 'REVERT' }],
+    ])('refuses %s', async (_name, over) => {
+      await expect(lookup(receipt(over)).run(query)).resolves.toBe(false);
+    });
+
+    it('no receipt, a node error or an unreadable event index: no evidence', async () => {
+      await expect(lookup(null).run(query)).resolves.toBe(false);
+      const failing = tronExecutedLookup(
+        {
+          getTransactionInfo: () => Promise.reject(new Error('down')),
+        },
+        () => Promise.reject(new Error('index down')),
+      );
+      await expect(failing(query)).resolves.toBe(false);
+    });
+
+    it('finds the transaction through the event index when no txid is known, and still checks its receipt', async () => {
+      const listed = jest.fn(() => Promise.resolve([TX]));
+      const ok = lookup(receipt({}), listed);
+      await expect(ok.run({ ...query, txids: [] })).resolves.toBe(true);
+      expect(listed).toHaveBeenCalledWith(VAULT, [DIGEST]);
+      expect(ok.getTransactionInfo).toHaveBeenCalledWith(TX);
+      // an index row alone is not evidence
+      const bad = lookup(receipt({ result: 'REVERT' }), listed);
+      await expect(bad.run({ ...query, txids: [] })).resolves.toBe(false);
+    });
+
+    it('fetchTronExecutedTxids reads Executed rows of the vault and skips other digests', async () => {
+      const getText = jest.fn<Promise<string>, [string]>(() =>
+        Promise.resolve(
+          JSON.stringify({
+            data: [
+              {
+                event_name: 'Executed',
+                transaction_id: TX.toUpperCase(),
+                result: { digest: DIGEST.slice(2) },
+              },
+              {
+                event_name: 'Executed',
+                transaction_id: 'cd'.repeat(32),
+                result: { digest: 'ee'.repeat(32) },
+              },
+              { event_name: 'FeePaid', transaction_id: 'ef'.repeat(32) },
+              { event_name: 'Executed', transaction_id: 'short' },
+              { event_name: 'Executed', transaction_id: '12'.repeat(32) },
+            ],
+          }),
+        ),
+      );
+      await expect(
+        fetchTronExecutedTxids('tron', VAULT, [DIGEST], getText),
+      ).resolves.toEqual([TX, '12'.repeat(32)]);
+      expect(getText.mock.calls[0][0]).toBe(
+        `https://api-tron.sspwallet.io/v1/contracts/${VAULT}/events?event_name=Executed&limit=50&order_by=block_timestamp,desc`,
+      );
+    });
   });
 
   it('pruneTronCosignedOps keeps what the chain does not show used', async () => {
@@ -681,6 +918,7 @@ describe('co-signed Ops that may still execute (CHN-9)', () => {
       exceptNonce: '11',
       now: NOW,
       isNonceUsed: used,
+      hasExecuted: () => Promise.resolve(true),
     });
     expect(still.map((e) => e.nonce)).toEqual(['7']);
     expect(used).toHaveBeenCalledTimes(2);

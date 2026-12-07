@@ -15,7 +15,9 @@ import {
   parseTronOpEnvelope,
   signTronVaultRequest,
   TRON_KEY_ENTERPRISE_POLICY,
+  tronVaultAddressIndex,
   verifyTronVaultRequest,
+  type TronVaultBinding,
   type VaultTronSigningPayload,
 } from '../../src/lib/tronVault';
 import { TronNotLiveError, TronVerifyError } from '../../src/lib/tron';
@@ -79,6 +81,41 @@ function request(
   };
 }
 
+/**
+ * The descriptor binding of these rule tests: the vault the request itself
+ * states (the pinned-descriptor binding has its own tests below and in
+ * tronDescriptor.test.ts).
+ */
+const bindingOf = (data: VaultTronSigningPayload): TronVaultBinding => {
+  let addressIndex = 0;
+  try {
+    addressIndex = tronVaultAddressIndex(data.inputDetails);
+  } catch {
+    addressIndex = 0;
+  }
+  try {
+    const env = parseTronOpEnvelope(data.tronOp);
+    return {
+      vault: env.vault,
+      signers: env.signers,
+      threshold: env.threshold,
+      addressIndex,
+    };
+  } catch {
+    return {
+      vault: E.address,
+      signers: E.signers,
+      threshold: E.threshold,
+      addressIndex,
+    };
+  }
+};
+const signBound = (
+  opts: Omit<Parameters<typeof signTronVaultRequest>[0], 'binding'> & {
+    binding?: TronVaultBinding;
+  },
+) => signTronVaultRequest({ binding: bindingOf(opts.data), ...opts });
+
 /** What the approval screen displayed: the request's own (valid) digest. */
 const shown = (data: VaultTronSigningPayload): string => {
   const raw = typeof data.rawUnsignedTx === 'string' ? data.rawUnsignedTx : '';
@@ -91,7 +128,7 @@ const sign = (
   data: VaultTronSigningPayload,
   mnemonic: string = MNEMONIC_KK,
 ): { keySignature: string; keyPubKey: string } => {
-  const result = signTronVaultRequest({
+  const result = signBound({
     data,
     vaultXpriv: tronXpriv(mnemonic, E.orgIndex),
     vaultIndex: E.vaultIndex,
@@ -273,7 +310,7 @@ describe('TRON enterprise co-sign', () => {
   it('requires integer BIP-32 child indices below 2^31 for the vault and the address', () => {
     for (const vaultIndex of [-1, 1.5, 2 ** 31, Number.NaN]) {
       expect(() =>
-        signTronVaultRequest({
+        signBound({
           data: request(),
           vaultXpriv: tronXpriv(MNEMONIC_KK, E.orgIndex),
           vaultIndex,
@@ -321,7 +358,7 @@ describe('TRON enterprise co-sign', () => {
     ).toThrow(T.PolicyError);
     // a known rate lowers the TRX cap to $100 worth: at $1/TRX, 100 TRX
     const at1usd = (fee: bigint) =>
-      signTronVaultRequest({
+      signBound({
         data: request(buildOp({ fee: T.trxFee(fee, VECTOR_FEE_COLLECTOR) })),
         vaultXpriv: tronXpriv(MNEMONIC_KK, E.orgIndex),
         vaultIndex: 0,
@@ -372,7 +409,7 @@ describe('TRON enterprise co-sign', () => {
       sign(request(buildOp(), { tronOpOver: { network: 'nile' } })),
     ).toThrow(/is for nile/);
     expect(() =>
-      signTronVaultRequest({
+      signBound({
         data: request(),
         vaultXpriv: tronXpriv(MNEMONIC_KK, E.orgIndex),
         vaultIndex: 0,
@@ -459,7 +496,7 @@ describe('decodeTronVaultRequest (VaultSignRequest verdict)', () => {
 describe('TRON enterprise wallet_only', () => {
   it('verifies the proposal but signs nothing', () => {
     const data = request();
-    const result = signTronVaultRequest({
+    const result = signBound({
       data,
       vaultXpriv: tronXpriv(MNEMONIC_Z, E.orgIndex), // not a signer: no key leaves
       vaultIndex: 0,
@@ -472,7 +509,7 @@ describe('TRON enterprise wallet_only', () => {
     expect(result.keyPubKey).toMatch(/^0[23][0-9a-f]{64}$/);
     // a tampered proposal is still refused in wallet_only mode
     expect(() =>
-      signTronVaultRequest({
+      signBound({
         data: { ...data, rawUnsignedTx: '0x' + '22'.repeat(32) },
         vaultXpriv: tronXpriv(MNEMONIC_Z, E.orgIndex),
         vaultIndex: 0,
@@ -498,7 +535,7 @@ describe('TRON enterprise: adversarial review', () => {
       verifyTronVaultRequest(swapped, VECTOR_NETWORK, VECTOR_NOW),
     ).not.toThrow();
     const signWith = (approvedDigest: string, signingMode = 'dual') =>
-      signTronVaultRequest({
+      signBound({
         data: swapped,
         vaultXpriv: tronXpriv(MNEMONIC_KK, E.orgIndex),
         vaultIndex: E.vaultIndex,
@@ -571,7 +608,7 @@ describe('TRON enterprise: adversarial review', () => {
       inputDetails: [{ addressIndex: 0 }],
     };
     expect(() =>
-      signTronVaultRequest({
+      signBound({
         data,
         vaultXpriv: tronXpriv(MNEMONIC_KK, 0),
         vaultIndex: 0,

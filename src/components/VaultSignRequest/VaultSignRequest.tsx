@@ -688,7 +688,9 @@ const VaultSignRequest: React.FC<VaultSignRequestProps> = ({
 
         {/* TRON: every call, the fee and the deadline of the on-device
             decode of tronOp (replaces the generic recipients / fee cards). */}
-        {isTron && tronView ? <TronOpDetails view={tronView} /> : null}
+        {isTron && tronView ? (
+          <TronOpDetails view={tronView} enterprise={true} />
+        ) : null}
 
         {/* Recipients — decoded from raw transaction */}
         {!isMessageSign &&

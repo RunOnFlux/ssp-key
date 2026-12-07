@@ -35,6 +35,7 @@ import { blockchains } from '@storage/blockchains';
 import type { cryptos } from '../types';
 import { isEnterpriseOrgIndex, isHdIndex } from './enterpriseGuards';
 import { verifyBitcoinMessageSignature } from './wkMessage';
+import { TronNotLiveError, isTronLive, tronNetwork, tronSdk } from './tron';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -68,7 +69,7 @@ export interface VaultDescriptor {
 
 export type VaultDescriptorRole = 'wallet' | 'key';
 
-export type VaultChainFamily = 'utxo' | 'evm' | 'sol';
+export type VaultChainFamily = 'utxo' | 'evm' | 'sol' | 'tron';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -109,6 +110,12 @@ const MAX_SIGNERS_DUAL_EVM = 4;
 const MAX_SIGNERS_SINGLE_EVM = 8;
 const MAX_SIGNERS_SINGLE_UTXO = 15;
 const MAX_SIGNERS_SOL = 15;
+/**
+ * TRON: the vault contract takes at most 40 signers (leaves), so 40 members
+ * in a single-device mode and 20 in dual mode (two leaves per member).
+ */
+const MAX_SIGNERS_SINGLE_TRON = 40;
+const MAX_SIGNERS_DUAL_TRON = 20;
 
 /** Solana vault "xpubs" are JSON arrays of this many ed25519 leaves. */
 export const SOL_PUBKEY_ARRAY_LENGTH = 20;
@@ -199,6 +206,9 @@ export function chainFamily(chain: string): VaultChainFamily | null {
   if (config.chainType === 'sol') {
     return 'sol';
   }
+  if (config.chainType === 'tron') {
+    return 'tron';
+  }
   if (config.chainType) {
     return null; // a chain family this module does not derive
   }
@@ -233,6 +243,9 @@ function maxSigners(
   const single = mode === 'key_only' || mode === 'wallet_only';
   if (family === 'evm') {
     return single ? MAX_SIGNERS_SINGLE_EVM : MAX_SIGNERS_DUAL_EVM;
+  }
+  if (family === 'tron') {
+    return single ? MAX_SIGNERS_SINGLE_TRON : MAX_SIGNERS_DUAL_TRON;
   }
   return single ? MAX_SIGNERS_SINGLE_UTXO : MAX_SIGNERS_DUAL_UTXO;
 }
@@ -748,7 +761,10 @@ export function verifyVaultDescriptor(
 
 export interface DerivedVaultAddress {
   family: VaultChainFamily;
-  /** UTXO/EVM address, or the Solana vault PDA (the deposit address). */
+  /**
+   * UTXO/EVM address, the Solana vault PDA (the deposit address), or the
+   * TRON vault contract address (base58, case-sensitive).
+   */
   address: string;
   /**
    * The vault's keys at this index: compressed hex in signer order (UTXO,
@@ -762,7 +778,13 @@ export interface DerivedVaultAddress {
   /** Solana only. */
   multisigPda?: string;
   vaultPda?: string;
+  /** Solana and TRON: the on-chain threshold (leaves, not members). */
   threshold?: number;
+  /**
+   * TRON only: the vault's signer addresses (the TRON address of every leaf),
+   * strictly ascending — exactly the `signers` the vault address commits to.
+   */
+  signers?: string[];
 }
 
 function toCashAddrIfNeeded(chain: string, address: string): string {
@@ -1000,6 +1022,49 @@ function deriveSol(
 }
 
 /**
+ * TRON (TRON_FIX_SPEC §1): per member the wallet leaf (unless key_only) and
+ * the key leaf (unless wallet_only) at xpub/typeIndex/addressIndex — standard
+ * xpub version bytes, never a utxo-lib network table. A signer is the TRON
+ * address of a leaf; the SDK sorts them and the vault address is the CREATE2
+ * clone of (signers, threshold) on the chain's PINNED SDK network, with
+ * threshold = 2 × requiredSigners in dual mode. Throws TronNotLiveError until
+ * the SDK pins the network's whole deployment (factory, implementation,
+ * sponsor and fee collector).
+ */
+function deriveTron(
+  descriptor: VaultDescriptor,
+  typeIndex: number,
+  addressIndex: number,
+): DerivedVaultAddress {
+  assertValidThreshold(descriptor.requiredSigners, descriptor.members.length);
+  const network = tronNetwork(descriptor.chain);
+  // Live = factory, implementation, sponsor AND fee collector all pinned
+  // (the same rule as every other TRON path of this app and SSP Wallet).
+  if (!isTronLive(network)) {
+    throw new TronNotLiveError(network.name);
+  }
+  const single =
+    descriptor.signingMode === 'key_only' ||
+    descriptor.signingMode === 'wallet_only';
+  const threshold = single
+    ? descriptor.requiredSigners
+    : descriptor.requiredSigners * 2;
+  const pubKeys = deriveModePubKeys(descriptor, typeIndex, addressIndex, false);
+  const config = tronSdk.buildEnterpriseConfig(
+    pubKeys.map((hex) => tronSdk.hexToBytes(hex)),
+    threshold,
+  );
+  const vault = tronSdk.deriveVault(network, config);
+  return {
+    family: 'tron',
+    address: vault.address,
+    pubKeys,
+    signers: [...config.signers],
+    threshold: config.threshold,
+  };
+}
+
+/**
  * VD-4: the vault address at (typeIndex, addressIndex), exactly as
  * relay-enterprise vaultAddressService derives it. For every vault address
  * the server derives, `typeIndex` is the descriptor's vaultIndex (it occupies
@@ -1022,6 +1087,8 @@ export function deriveVaultAddress(
       return deriveEvm(descriptor, typeIndex, addressIndex);
     case 'sol':
       return deriveSol(descriptor, typeIndex, addressIndex);
+    case 'tron':
+      return deriveTron(descriptor, typeIndex, addressIndex);
     default:
       throw new Error(`unsupported vault chain ${descriptor.chain}`);
   }

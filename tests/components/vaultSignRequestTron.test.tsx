@@ -12,8 +12,26 @@ import {
   publishVaultVerdict,
   resetAllVaultPins,
 } from '../../src/lib/vaultPins';
-import type { VaultDescriptorVerdict } from '../../src/lib/vaultDescriptorGate';
-import type { VaultDescriptor } from '../../src/lib/vaultDescriptor';
+import {
+  evaluateVaultDescriptor,
+  type VaultDescriptorVerdict,
+} from '../../src/lib/vaultDescriptorGate';
+import { pinVaultDescriptor } from '../../src/lib/vaultPins';
+import { tronSingleFixture } from '../lib/tronDescriptorFixtures';
+
+// The SDK pins no deployment yet: the vector network stands in for a live
+// one, the real pinned table for "not live".
+let mockLive = true;
+jest.mock('../../src/lib/tron', () => {
+  const actual = jest.requireActual('../../src/lib/tron');
+  return {
+    ...actual,
+    tronNetwork: (chain: string) =>
+      mockLive
+        ? require('../lib/tronFixtures').VECTOR_NETWORK
+        : actual.tronNetwork(chain),
+  };
+});
 
 /**
  * TRON enterprise approval gate: approval is impossible while the tronOp
@@ -33,6 +51,12 @@ jest.mock('../../src/hooks', () => {
       Common: anyStyle,
       Colors: anyColor,
     }),
+    // VaultPinConfirm reads this device's identity
+    useAppSelector: (
+      select: (state: {
+        ssp: { sspWalletKeyInternalIdentity: string };
+      }) => unknown,
+    ) => select({ ssp: { sspWalletKeyInternalIdentity: '' } }),
   };
 });
 
@@ -40,6 +64,17 @@ jest.mock(
   'lucide-react-native',
   () => new Proxy({}, { get: () => () => null }),
 );
+
+// The pin confirmation screen has its own suite; here only that it is asked.
+jest.mock('../../src/components/VaultPinConfirm/VaultPinConfirm', () => {
+  const { Text } = require('react-native');
+  const ReactLib = require('react');
+  return {
+    __esModule: true,
+    default: () =>
+      ReactLib.createElement(Text, { testID: 'pin-confirm' }, 'pin'),
+  };
+});
 
 jest.mock('../../src/components/VaultSignRequest/VaultRiskStrip', () => ({
   __esModule: true,
@@ -83,11 +118,13 @@ jest.mock('../../src/components/request', () => {
         },
         'slide',
       ),
-    TronOpDetails: (props: { view: TronOpView }) =>
+    TronOpDetails: (props: { view: TronOpView; enterprise?: boolean }) =>
       ReactLib.createElement(
         Text,
         { testID: 'tron-details' },
-        props.view.calls.map((c) => `${c.amount} ${c.symbol}`).join(','),
+        `${props.enterprise === true ? 'enterprise:' : 'consumer:'}${props.view.calls
+          .map((c) => `${c.amount} ${c.symbol}`)
+          .join(',')}`,
       ),
   };
 });
@@ -126,15 +163,24 @@ const VIEW: TronOpView = {
 
 const REQUEST_DIGEST = 'request-digest-tron';
 
-// The descriptor gate (VD-3) has its own suites; here the vault is pinned so
-// the TRON gate is exercised on its own.
-const OK_VERDICT: VaultDescriptorVerdict = {
-  kind: 'ok',
-  descriptor: { orgId: 'org', vaultId: 'vault' } as unknown as VaultDescriptor,
-  hash: 'a'.repeat(64),
-  pinKey: 'org:vault',
-  persisted: true,
-};
+// The verdicts come from the REAL descriptor gate over a real TRON vault
+// descriptor (the key_only 2-of-3 vault of the cross-repo vectors).
+const SINGLE = tronSingleFixture();
+const gateVerdict = (): VaultDescriptorVerdict =>
+  evaluateVaultDescriptor(
+    {
+      chain: 'tron',
+      orgIndex: SINGLE.descriptor.orgIndex,
+      vaultIndex: SINGLE.descriptor.vaultIndex,
+      vaultDescriptor: SINGLE.descriptor,
+      vaultDescriptorHash: SINGLE.hash,
+    },
+    {
+      wkIdentity: SINGLE.own.wkIdentity,
+      identityPubKey: SINGLE.own.identityPubKey,
+      accountXpub: null,
+    },
+  );
 
 // A decoded view bound to the request it was decoded from (CHN-5).
 const decodedTx: VaultDecodedTx = bindDecodedToRequest(
@@ -146,7 +192,12 @@ beforeEach(() => {
   disarmVaultApproval();
   clearVaultVerdict('vaultsign');
   resetAllVaultPins();
-  publishVaultVerdict('vaultsign', REQUEST_DIGEST, OK_VERDICT);
+  mockLive = true;
+  // the vault was confirmed on this device earlier
+  pinVaultDescriptor(SINGLE.descriptor, SINGLE.hash);
+  const verdict = gateVerdict();
+  expect(verdict).toMatchObject({ kind: 'ok', persisted: true });
+  publishVaultVerdict('vaultsign', REQUEST_DIGEST, verdict);
 });
 const DIGEST_A = '0x' + 'aa'.repeat(32);
 const DIGEST_B = '0x' + 'bb'.repeat(32);
@@ -177,13 +228,52 @@ const sliderDisabled = () =>
   screen.getByTestId('slider').props.accessibilityState.disabled as boolean;
 
 describe('VaultSignRequest (tron)', () => {
+  it('NOT LIVE: the gate refuses the vault — the reason is shown, no pin prompt, no approval', () => {
+    resetAllVaultPins();
+    mockLive = false;
+    const verdict = gateVerdict();
+    expect(verdict).toMatchObject({ kind: 'refused' });
+    publishVaultVerdict('vaultsign', REQUEST_DIGEST, verdict);
+    const { actionStatus } = renderTron({
+      tronDecodeBlocked: false,
+      tronView: VIEW,
+      tronDigest: DIGEST_A,
+    });
+    expect(
+      screen.getByText('TRON vaults are not live yet on mainnet'),
+    ).toBeTruthy();
+    expect(screen.queryByTestId('pin-confirm')).toBeNull();
+    expect(sliderDisabled()).toBe(true);
+    fireEvent.press(screen.getByTestId('slider'));
+    expect(screen.queryByTestId('authentication')).toBeNull();
+    expect(actionStatus).not.toHaveBeenCalled();
+  });
+
+  it('first sight of a TRON vault: approval is blocked until the pin is confirmed', () => {
+    resetAllVaultPins();
+    const verdict = gateVerdict();
+    expect(verdict).toMatchObject({ kind: 'needs_pin' });
+    publishVaultVerdict('vaultsign', REQUEST_DIGEST, verdict);
+    renderTron({
+      tronDecodeBlocked: false,
+      tronView: VIEW,
+      tronDigest: DIGEST_A,
+    });
+    // the pin confirmation replaces the request: nothing can be approved
+    expect(screen.getByTestId('pin-confirm')).toBeTruthy();
+    expect(screen.queryByTestId('slider')).toBeNull();
+  });
+
   it('shows the on-device decode and allows approval only from an ok verdict', () => {
     const { actionStatus } = renderTron({
       tronDecodeBlocked: false,
       tronView: VIEW,
       tronDigest: DIGEST_A,
     });
-    expect(screen.getByTestId('tron-details')).toHaveTextContent('1 USDT');
+    // rendered as an ENTERPRISE proposal: this device signs, it does not pay
+    expect(screen.getByTestId('tron-details')).toHaveTextContent(
+      'enterprise:1 USDT',
+    );
     // the generic recipient / fee cards are not rendered for TRON
     expect(screen.queryByText('home:vault_sign_recipients')).toBeNull();
     expect(screen.queryByText('home:vault_sign_fee')).toBeNull();
