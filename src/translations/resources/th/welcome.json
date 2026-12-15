@@ -1,7 +1,7 @@
 {
   "title": "$t(common:appName.full)",
   "subtitle": "$t(common:appName.moto)",
-  "description": "กุญแจสำหรับกระเป๋าเงิน SSP แบบลายเซ็นคู่ของคุณ",
-  "synchronise_key": "ซิงค์กุญแจ!",
-  "restore_key": "กู้คืนกุญแจ"
+  "description": "คีย์สำหรับ SSP Wallet แบบลายเซ็นคู่ของคุณ",
+  "synchronise_key": "ซิงค์คีย์!",
+  "restore_key": "กู้คืนคีย์"
 }

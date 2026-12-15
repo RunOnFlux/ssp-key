@@ -1,7 +1,7 @@
 {
   "title": "$t(common:appName.full)",
   "subtitle": "$t(common:appName.moto)",
-  "description": "Nyckeln till din SSP-plånbok med dubbelsignatur.",
+  "description": "Nyckeln till din SSP Wallet med dubbelsignatur.",
   "synchronise_key": "Synkronisera nyckel!",
   "restore_key": "Återställ nyckel"
 }

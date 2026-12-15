@@ -1,7 +1,7 @@
 {
   "appName": {
-    "full": "test",
-    "moto": "SSP محفظة "
+    "full": "مفتاح SSP",
+    "moto": "آمن. بسيط. قوي."
   },
   "back": "",
   "cancel": "",
@@ -18,14 +18,14 @@
   "ask_me_later": "",
   "chain": "",
   "wallet": "",
-  "receive": "Receive",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "receive": "استلام",
+  "reject": "رفض",
+  "approve": "موافقة",
+  "warning": "تحذير",
+  "show_password": "إظهار كلمة المرور",
+  "hide_password": "إخفاء كلمة المرور",
+  "use_biometrics": "المصادقة بالقياسات الحيوية",
+  "reset": "إعادة تعيين",
+  "show": "إظهار",
+  "hide": "إخفاء"
 }

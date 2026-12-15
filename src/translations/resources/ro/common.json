@@ -1,6 +1,6 @@
 {
   "appName": {
-    "full": "Cheie SSP",
+    "full": "SSP Key",
     "moto": "Secur. Simplu. Puternic."
   },
   "back": "Înapoi",
@@ -19,13 +19,13 @@
   "chain": "Lanț",
   "wallet": "Portofel",
   "receive": "Primește",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "reject": "Respinge",
+  "approve": "Aprobă",
+  "warning": "Avertisment",
+  "show_password": "Afișează parola",
+  "hide_password": "Ascunde parola",
+  "use_biometrics": "Autentificare biometrică",
+  "reset": "Resetează",
+  "show": "Afișează",
+  "hide": "Ascunde"
 }

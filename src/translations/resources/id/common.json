@@ -1,11 +1,11 @@
 {
   "appName": {
-    "full": "Kunci SSP",
+    "full": "SSP Key",
     "moto": "Aman. Sederhana. Kuat."
   },
   "back": "Kembali",
   "cancel": "Batal",
-  "key_seed_phrase": "Kunci Frasa Benih",
+  "key_seed_phrase": "Frasa Benih Kunci",
   "refresh": "Segarkan",
   "settings": "Pengaturan",
   "restore": "Pulihkan",
@@ -24,7 +24,7 @@
   "warning": "Peringatan",
   "show_password": "Tampilkan kata sandi",
   "hide_password": "Sembunyikan kata sandi",
-  "use_biometrics": "Lakukan otentikasi dengan biometrik",
+  "use_biometrics": "Lakukan autentikasi dengan biometrik",
   "reset": "Atur ulang",
   "show": "Tampilkan",
   "hide": "Sembunyikan"

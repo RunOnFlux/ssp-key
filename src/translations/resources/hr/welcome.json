@@ -1,7 +1,7 @@
 {
   "title": "$t(common:appName.full)",
   "subtitle": "$t(common:appName.moto)",
-  "description": "Ključ za vaš dualni SSP novčanik.",
+  "description": "Ključ za vaš SSP Wallet s dvostrukim potpisom.",
   "synchronise_key": "Sinkronizirajte ključ!",
   "restore_key": "Obnovi ključ"
 }

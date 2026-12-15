@@ -10,7 +10,7 @@
   "clear_action": "Bersihkan",
   "type_transaction": "Transaksi ditandatangani",
   "type_evm_message": "Pesan EVM telah ditandatangani",
-  "type_wk_message": "Identitas pesan telah ditandatangani",
+  "type_wk_message": "Pesan identitas telah ditandatangani",
   "type_vault_transaction": "Transaksi brankas telah ditandatangani",
   "type_vault_xpub": "Kunci brankas telah dibagikan",
   "type_public_nonces": "Nonce publik yang dibagikan",

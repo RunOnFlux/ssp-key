@@ -1,7 +1,7 @@
 {
   "title": "$t(common:appName.full)",
   "subtitle": "$t(common:appName.moto)",
-  "description": "A chave para a sua carteira SSP de dupla assinatura.",
+  "description": "A chave para a sua SSP Wallet de dupla assinatura.",
   "synchronise_key": "Sincronizar chave!",
   "restore_key": "Restaurar chave"
 }

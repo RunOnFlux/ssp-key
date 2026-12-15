@@ -1,6 +1,6 @@
 {
   "appName": {
-    "full": "Kunci SSP",
+    "full": "SSP Key",
     "moto": "Selamat. Ringkas. Berkuasa."
   },
   "back": "Kembali",
@@ -19,13 +19,13 @@
   "chain": "Rantai",
   "wallet": "Dompet",
   "receive": "Terima",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "reject": "Tolak",
+  "approve": "Luluskan",
+  "warning": "Amaran",
+  "show_password": "Tunjukkan kata laluan",
+  "hide_password": "Sembunyikan kata laluan",
+  "use_biometrics": "Sahkan dengan biometrik",
+  "reset": "Tetapkan Semula",
+  "show": "Tunjukkan",
+  "hide": "Sembunyikan"
 }

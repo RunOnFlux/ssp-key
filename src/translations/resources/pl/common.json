@@ -1,11 +1,11 @@
 {
   "appName": {
-    "full": "Klucz SSP",
+    "full": "SSP Key",
     "moto": "Bezpieczne. Proste. Potężne."
   },
   "back": "Wstecz",
   "cancel": "Anuluj",
-  "key_seed_phrase": "Fraza Seed Klucza",
+  "key_seed_phrase": "Fraza seed klucza",
   "refresh": "Odśwież",
   "settings": "Ustawienia",
   "restore": "Przywróć",
@@ -19,13 +19,13 @@
   "chain": "Łańcuch",
   "wallet": "Portfel",
   "receive": "Odbierz",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "reject": "Odrzuć",
+  "approve": "Zatwierdź",
+  "warning": "Ostrzeżenie",
+  "show_password": "Pokaż hasło",
+  "hide_password": "Ukryj hasło",
+  "use_biometrics": "Uwierzytelnij biometrią",
+  "reset": "Resetuj",
+  "show": "Pokaż",
+  "hide": "Ukryj"
 }

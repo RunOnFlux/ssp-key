@@ -1,15 +1,15 @@
 {
   "appName": {
-    "full": "Chave SSP",
+    "full": "SSP Key",
     "moto": "Seguro. Simples. Poderoso."
   },
   "back": "Voltar",
   "cancel": "Cancelar",
-  "key_seed_phrase": "Frase chave da Semente",
-  "refresh": "Refrescar",
-  "settings": "Configurações",
+  "key_seed_phrase": "Frase semente da chave",
+  "refresh": "Atualizar",
+  "settings": "Definições",
   "restore": "Restaurar",
-  "flux": "Fluxo",
+  "flux": "Flux",
   "powered_by": "Suportado por",
   "ok": "Ok",
   "help": "Ajuda",
@@ -19,13 +19,13 @@
   "chain": "Cadeia",
   "wallet": "Carteira",
   "receive": "Receber",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "reject": "Rejeitar",
+  "approve": "Aprovar",
+  "warning": "Aviso",
+  "show_password": "Mostrar palavra-passe",
+  "hide_password": "Ocultar palavra-passe",
+  "use_biometrics": "Autenticar com biometria",
+  "reset": "Repor",
+  "show": "Mostrar",
+  "hide": "Ocultar"
 }

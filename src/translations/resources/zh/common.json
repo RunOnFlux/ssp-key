@@ -1,7 +1,7 @@
 {
   "appName": {
-    "full": "SSP 密钥",
-    "moto": "安全. 简单. 强大."
+    "full": "SSP密钥",
+    "moto": "安全。简单。强大。"
   },
   "back": "返回",
   "cancel": "取消",
@@ -18,14 +18,14 @@
   "ask_me_later": "稍后再问",
   "chain": "链",
   "wallet": "钱包",
-  "receive": "Receive",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "receive": "接收",
+  "reject": "拒绝",
+  "approve": "批准",
+  "warning": "警告",
+  "show_password": "显示密码",
+  "hide_password": "隐藏密码",
+  "use_biometrics": "使用生物识别验证",
+  "reset": "重置",
+  "show": "显示",
+  "hide": "隐藏"
 }

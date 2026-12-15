@@ -1,11 +1,11 @@
 {
   "appName": {
     "full": "SSP কী",
-    "moto": "নিরাপদ. সহজ. শক্তিশালী."
+    "moto": "নিরাপদ। সহজ। শক্তিশালী।"
   },
   "back": "পিছনে",
   "cancel": "বাতিল করুন",
-  "key_seed_phrase": "কী সীড ফ্রেজ",
+  "key_seed_phrase": "কী সিড ফ্রেজ",
   "refresh": "রিফ্রেশ",
   "settings": "সেটিংস",
   "restore": "পুনরুদ্ধার করুন",
@@ -15,17 +15,17 @@
   "help": "সাহায্য",
   "save": "সংরক্ষণ করুন",
   "confirm": "নিশ্চিত করুন",
-  "ask_me_later": "পরে জিজ্ঞাসা করুন",
+  "ask_me_later": "পরে আমাকে জিজ্ঞাসা করুন",
   "chain": "চেইন",
   "wallet": "ওয়ালেট",
-  "receive": "Receive",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "receive": "গ্রহণ করুন",
+  "reject": "প্রত্যাখ্যান করুন",
+  "approve": "অনুমোদন করুন",
+  "warning": "সতর্কতা",
+  "show_password": "পাসওয়ার্ড দেখান",
+  "hide_password": "পাসওয়ার্ড লুকান",
+  "use_biometrics": "বায়োমেট্রিক্স দিয়ে প্রমাণীকরণ করুন",
+  "reset": "রিসেট করুন",
+  "show": "দেখান",
+  "hide": "লুকান"
 }
