@@ -2,6 +2,6 @@
   "title": "$t(common:appName.full)",
   "subtitle": "$t(common:appName.moto)",
   "description": "Ключът за вашия SSP портфейл с двоен подпис.",
-  "synchronise_key": "Синхронизирайте Ключа!",
-  "restore_key": "Възстанови Ключа"
+  "synchronise_key": "Синхронизирайте ключа!",
+  "restore_key": "Възстанови ключа"
 }
