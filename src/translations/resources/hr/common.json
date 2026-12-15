@@ -1,7 +1,7 @@
 {
   "appName": {
     "full": "SSP Key",
-    "moto": "Secure. Simple. Powerful."
+    "moto": "Sigurno. Jednostavno. Moćno."
   },
   "back": "Natrag",
   "cancel": "Otkaži",
@@ -10,13 +10,13 @@
   "settings": "Postavke",
   "restore": "Obnovi",
   "flux": "Flux",
-  "powered_by": "Powered by",
-  "ok": "OK",
+  "powered_by": "Pokreće",
+  "ok": "U redu",
   "help": "Pomoć",
   "save": "Spremi",
   "confirm": "Potvrdi",
   "ask_me_later": "Pitaj me kasnije",
-  "chain": "Chain",
+  "chain": "Lanac",
   "wallet": "Novčanik",
   "receive": "Primi",
   "reject": "Odbij",
