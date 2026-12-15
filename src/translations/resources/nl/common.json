@@ -1,11 +1,11 @@
 {
   "appName": {
-    "full": "SSP Sleutel",
+    "full": "SSP Key",
     "moto": "Veilig. Eenvoudig. Krachtig."
   },
   "back": "Terug",
   "cancel": "Annuleren",
-  "key_seed_phrase": "Herstelsleutelzin",
+  "key_seed_phrase": "Sleutelherstelzin",
   "refresh": "Vernieuwen",
   "settings": "Instellingen",
   "restore": "Herstellen",
@@ -17,15 +17,15 @@
   "confirm": "Bevestigen",
   "ask_me_later": "Vraag het me later",
   "chain": "Keten",
-  "wallet": "Portemonnee",
+  "wallet": "Wallet",
   "receive": "Ontvangen",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "reject": "Weigeren",
+  "approve": "Goedkeuren",
+  "warning": "Waarschuwing",
+  "show_password": "Wachtwoord tonen",
+  "hide_password": "Wachtwoord verbergen",
+  "use_biometrics": "Verifiëren met biometrie",
+  "reset": "Resetten",
+  "show": "Tonen",
+  "hide": "Verbergen"
 }
