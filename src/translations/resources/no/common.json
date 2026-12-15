@@ -19,13 +19,13 @@
   "chain": "Kjede",
   "wallet": "Lommebok",
   "receive": "Motta",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "reject": "Avslå",
+  "approve": "Godkjenn",
+  "warning": "Advarsel",
+  "show_password": "Vis passord",
+  "hide_password": "Skjul passord",
+  "use_biometrics": "Autentiser med biometri",
+  "reset": "Tilbakestill",
+  "show": "Vis",
+  "hide": "Skjul"
 }
