@@ -42,7 +42,7 @@
   "chain_xpriv_desc": "Prošireni privatni ključ se koristi za generiranje svih vaših {{chain}} privatnih ključeva koji kontroliraju vaše javne ključeve - adrese. Ovo je privatni dio, NIKADA ne dijelite jer daje pristup sredstvima.",
   "change_pw": "Promijeni lozinku",
   "change_pw_restore": "Promijeni lozinku? Vrati!",
-  "ssp_relay_server": "SSP Relay Server",
+  "ssp_relay_server": "SSP Relay poslužitelj",
   "chain_node_service": "Usluga nodea {{chain}}",
   "chain_api_service": "{{chain}} API usluga",
   "chain_explorer_service": "{{chain}} usluga preglednika blokova",
