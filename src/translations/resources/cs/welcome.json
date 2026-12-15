@@ -1,7 +1,7 @@
 {
   "title": "$t(common:appName.full)",
   "subtitle": "$t(common:appName.moto)",
-  "description": "Klíč je vaše dvoufázové ověření k SSP Peněžence.",
+  "description": "Klíč pro vaši SSP Peněženku s dvojím podpisem.",
   "synchronise_key": "Synchronizovat Klíč!",
   "restore_key": "Obnovit Klíč"
 }
