@@ -5,7 +5,7 @@
   },
   "back": "Zpět",
   "cancel": "Zrušit",
-  "key_seed_phrase": "Seed Fráze Klíče",
+  "key_seed_phrase": "Seed fráze klíče",
   "refresh": "Obnovit",
   "settings": "Nastavení",
   "restore": "Obnovit",
@@ -21,11 +21,11 @@
   "receive": "Obdržet",
   "reject": "Zamítnout",
   "approve": "Schválit",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "warning": "Upozornění",
+  "show_password": "Zobrazit heslo",
+  "hide_password": "Skrýt heslo",
+  "use_biometrics": "Ověřit biometrií",
+  "reset": "Resetovat",
+  "show": "Zobrazit",
+  "hide": "Skrýt"
 }
