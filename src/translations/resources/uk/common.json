@@ -1,11 +1,11 @@
 {
   "appName": {
     "full": "SSP Ключ",
-    "moto": "Безпечно. Просто. Сильна перевага."
+    "moto": "Безпечно. Просто. Потужно."
   },
   "back": "Назад",
   "cancel": "Скасувати",
-  "key_seed_phrase": "Сід Фраза від гаманця",
+  "key_seed_phrase": "Сід-фраза ключа",
   "refresh": "Оновити",
   "settings": "Налаштування",
   "restore": "Відновити",
@@ -15,17 +15,17 @@
   "help": "Допомога",
   "save": "Зберегти",
   "confirm": "Підтвердити",
-  "ask_me_later": "Запитайте мене пізніше",
-  "chain": "Блокчейн",
+  "ask_me_later": "Запитати пізніше",
+  "chain": "Мережа",
   "wallet": "Гаманець",
-  "receive": "Receive",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "receive": "Отримати",
+  "reject": "Відхилити",
+  "approve": "Схвалити",
+  "warning": "Попередження",
+  "show_password": "Показати пароль",
+  "hide_password": "Приховати пароль",
+  "use_biometrics": "Увійти за допомогою біометрії",
+  "reset": "Скинути",
+  "show": "Показати",
+  "hide": "Приховати"
 }
