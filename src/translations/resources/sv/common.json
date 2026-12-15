@@ -1,11 +1,11 @@
 {
   "appName": {
-    "full": "SSP-nyckel",
+    "full": "SSP Key",
     "moto": "Säker. Enkel. Kraftfull."
   },
   "back": "Tillbaka",
   "cancel": "Avbryt",
-  "key_seed_phrase": "Nyckelfras",
+  "key_seed_phrase": "Nyckelns seedfras",
   "refresh": "Uppdatera",
   "settings": "Inställningar",
   "restore": "Återställ",
@@ -19,13 +19,13 @@
   "chain": "Kedja",
   "wallet": "Plånbok",
   "receive": "Ta emot",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "reject": "Avvisa",
+  "approve": "Godkänn",
+  "warning": "Varning",
+  "show_password": "Visa lösenord",
+  "hide_password": "Dölj lösenord",
+  "use_biometrics": "Autentisera med biometri",
+  "reset": "Återställ",
+  "show": "Visa",
+  "hide": "Dölj"
 }
