@@ -19,13 +19,13 @@
   "chain": "Ketting",
   "wallet": "Beursie",
   "receive": "Ontvang",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "reject": "Verwerp",
+  "approve": "Keur goed",
+  "warning": "Waarskuwing",
+  "show_password": "Wys wagwoord",
+  "hide_password": "Versteek wagwoord",
+  "use_biometrics": "Verifieer met biometrie",
+  "reset": "Herstel",
+  "show": "Wys",
+  "hide": "Versteek"
 }
