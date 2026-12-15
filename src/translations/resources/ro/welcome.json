@@ -1,7 +1,7 @@
 {
   "title": "$t(common:appName.full)",
   "subtitle": "$t(common:appName.moto)",
-  "description": "Cheia pentru portofelul tău SSP cu semnătură dublă.",
+  "description": "Cheia pentru SSP Wallet, portofelul tău cu semnătură dublă.",
   "synchronise_key": "Sincronizează cheia!",
   "restore_key": "Restaurează cheia"
 }
