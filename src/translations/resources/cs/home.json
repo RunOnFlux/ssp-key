@@ -42,7 +42,7 @@
   "chain_xpriv_desc": "Rozšířený Soukromý Klíč se používá k odvození všech vašich soukromých klíčů blockchainu {{chain}}. Soukromé klíče kontrolují veřejné klíče - adresy. Tohle je soukromá část. NIKDY ji s nikým nesdílejte. Tato část dává přímý přístup k prostředkům.",
   "change_pw": "Změnit heslo",
   "change_pw_restore": "Změna Hesla? Obnovit!",
-  "ssp_relay_server": "SSP Relay Server",
+  "ssp_relay_server": "SSP Relay server",
   "chain_node_service": "{{chain}} Node Služba",
   "chain_api_service": "{{chain}} API Služba",
   "chain_explorer_service": "{{chain}} Explorer Služba",
