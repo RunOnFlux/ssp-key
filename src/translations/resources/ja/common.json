@@ -1,7 +1,7 @@
 {
   "appName": {
     "full": "SSPキー",
-    "moto": "安全. 簡単. 強力."
+    "moto": "安全。簡単。強力。"
   },
   "back": "戻る",
   "cancel": "キャンセル",
@@ -15,17 +15,17 @@
   "help": "ヘルプ",
   "save": "保存",
   "confirm": "確認",
-  "ask_me_later": "後で聞いてください",
+  "ask_me_later": "後で確認する",
   "chain": "チェーン",
   "wallet": "ウォレット",
-  "receive": "Receive",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "receive": "受信",
+  "reject": "拒否",
+  "approve": "承認",
+  "warning": "警告",
+  "show_password": "パスワードを表示",
+  "hide_password": "パスワードを非表示",
+  "use_biometrics": "生体認証で認証",
+  "reset": "リセット",
+  "show": "表示",
+  "hide": "非表示"
 }
