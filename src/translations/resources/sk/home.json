@@ -42,7 +42,7 @@
   "chain_xpriv_desc": "Rozšírený súkromný kľúč sa používa na odvodenie všetkých vašich súkromných kľúčov {{chain}}, ktoré kontrolujú vaše verejné kľúče – adresy. Toto je súkromná časť, nikdy ju nezdieľajte, pretože poskytuje prístup k prostriedkom.",
   "change_pw": "Zmeniť heslo",
   "change_pw_restore": "Zmeniť heslo? Obnoviť!",
-  "ssp_relay_server": "SSP Relay Server",
+  "ssp_relay_server": "Server SSP Relay",
   "chain_node_service": "Služba uzla {{chain}}",
   "chain_api_service": "API služba {{chain}}",
   "chain_explorer_service": "Služba prieskumníka {{chain}}",
