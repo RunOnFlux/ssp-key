@@ -1,14 +1,14 @@
 {
   "appName": {
     "full": "SSP Key",
-    "moto": "Secure. Simple. Powerful."
+    "moto": "Ligtas. Simple. Makapangyarihan."
   },
   "back": "Bumalik",
-  "cancel": "Cancel",
+  "cancel": "Kanselahin",
   "key_seed_phrase": "Key Seed Phrase",
   "refresh": "I-refresh",
   "settings": "Mga Setting",
-  "restore": "Ibalik",
+  "restore": "I-restore",
   "flux": "Flux",
   "powered_by": "Pinapatakbo ng",
   "ok": "OK",
@@ -18,14 +18,14 @@
   "ask_me_later": "Tanungin mo ako mamaya",
   "chain": "Chain",
   "wallet": "Wallet",
-  "receive": "Receive",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "receive": "Tumanggap",
+  "reject": "Tanggihan",
+  "approve": "Aprubahan",
+  "warning": "Babala",
+  "show_password": "Ipakita ang password",
+  "hide_password": "Itago ang password",
+  "use_biometrics": "Mag-authenticate gamit ang biometrics",
+  "reset": "I-reset",
+  "show": "Ipakita",
+  "hide": "Itago"
 }
