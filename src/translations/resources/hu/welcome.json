@@ -1,7 +1,7 @@
 {
   "title": "$t(common:appName.full)",
   "subtitle": "$t(common:appName.moto)",
-  "description": "A kulcs a két faktoros azonosítású SSP tárcájához.",
+  "description": "A kulcs a kettős aláírású SSP tárcájához.",
   "synchronise_key": "Kulcs szinkronizálása!",
-  "restore_key": "Visszaállítási kulcs"
+  "restore_key": "Kulcs visszaállítása"
 }
