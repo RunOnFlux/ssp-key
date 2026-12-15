@@ -1,7 +1,7 @@
 {
   "title": "$t(common:appName.full)",
   "subtitle": "$t(common:appName.moto)",
-  "description": "Ключ для вашого гаманця подвійного підпису SSP.",
+  "description": "Ключ для вашого SSP Гаманця з подвійним підписом.",
   "synchronise_key": "Синхронізуйте ключ!",
   "restore_key": "Відновити ключ"
 }
