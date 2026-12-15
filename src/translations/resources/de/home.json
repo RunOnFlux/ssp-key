@@ -42,7 +42,7 @@
   "chain_xpriv_desc": "Der erweiterte private Schlüssel wird verwendet, um alle Ihre privaten {{chain}} Schlüssel abzuleiten, die Ihre öffentlichen Schlüssel und Adressen steuern. Dies ist ein privater Teil. Geben Sie ihn NIEMALS weiter, da er Zugriff auf Ihr Guthaben gewährt.",
   "change_pw": "Passwort ändern",
   "change_pw_restore": "Passwort ändern? Wiederherstellen!",
-  "ssp_relay_server": "SSP Relay Server",
+  "ssp_relay_server": "SSP Relay-Server",
   "chain_node_service": "{{chain}} Node-Dienst",
   "chain_api_service": "{{chain}} API-Dienst",
   "chain_explorer_service": "{{chain}} Explorer-Dienst",
