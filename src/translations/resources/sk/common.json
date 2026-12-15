@@ -1,11 +1,11 @@
 {
   "appName": {
-    "full": "SSP Kľúč",
+    "full": "SSP Key",
     "moto": "Bezpečné. Jednoduché. Výkonné."
   },
   "back": "Späť",
   "cancel": "Zrušiť",
-  "key_seed_phrase": "Hlavná Seed Fráza",
+  "key_seed_phrase": "Seed fráza kľúča",
   "refresh": "Obnoviť",
   "settings": "Nastavenia",
   "restore": "Obnoviť",
@@ -19,13 +19,13 @@
   "chain": "Reťazec",
   "wallet": "Peňaženka",
   "receive": "Prijať",
-  "reject": "Reject",
-  "approve": "Approve",
-  "warning": "Warning",
-  "show_password": "Show password",
-  "hide_password": "Hide password",
-  "use_biometrics": "Authenticate with biometrics",
-  "reset": "Reset",
-  "show": "Show",
-  "hide": "Hide"
+  "reject": "Zamietnuť",
+  "approve": "Schváliť",
+  "warning": "Upozornenie",
+  "show_password": "Zobraziť heslo",
+  "hide_password": "Skryť heslo",
+  "use_biometrics": "Overiť biometriou",
+  "reset": "Resetovať",
+  "show": "Zobraziť",
+  "hide": "Skryť"
 }
