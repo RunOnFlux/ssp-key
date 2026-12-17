@@ -52,7 +52,7 @@ import {
   type OwnVaultIdentity,
 } from '../../../lib/vaultDescriptorGate';
 import { verifyVaultUtxoAmounts } from '../../../lib/vaultUtxoAmounts';
-import { fastUtxoSigner } from '../../../lib/fastSecp256k1';
+import { createVaultUtxoSignerCache } from '../../../lib/vaultUtxoSigners';
 import {
   assertChainTxVersion,
   assertTransparentOnly,
@@ -1027,47 +1027,46 @@ export const handleVaultSignAction = async (ctx: HomeActionContext) => {
       // Every check passed: save a pin confirmed on screen, then sign.
       commitPinBeforeSigning();
 
-      // Sign each input with Key's per-address keypair
-      for (let i = 0; i < parsedInputDetails.length; i++) {
-        const input = parsedInputDetails[i];
-        const signingKeypair = generateAddressKeypair(
-          vaultXpriv,
-          vaultSigningData.vaultIndex,
-          input.addressIndex,
-          vaultChain,
-        );
+      // Sign each input with Key's per-address keypair, derived once per
+      // address index (inputs usually all spend the same vault address).
+      const signers = createVaultUtxoSignerCache(
+        vaultXpriv,
+        vaultSigningData.vaultIndex,
+        vaultChain,
+        network,
+      );
+      try {
+        for (let i = 0; i < parsedInputDetails.length; i++) {
+          const input = parsedInputDetails[i];
+          const { signer: keyPair, pubKey } = signers.get(input.addressIndex);
 
-        if (!keyPubKey) {
-          keyPubKey = signingKeypair.pubKey;
+          if (!keyPubKey) {
+            keyPubKey = pubKey;
+          }
+
+          // Scripts re-derived from the pinned descriptor (VD-4), equal to the
+          // relay's inputDetails by the check above.
+          const derivedScripts = utxoCheck.inputs[i];
+          const witnessScriptBuf = derivedScripts.witnessScript
+            ? Buffer.from(derivedScripts.witnessScript, 'hex')
+            : undefined;
+          const redeemScriptBuf = derivedScripts.redeemScript
+            ? Buffer.from(derivedScripts.redeemScript, 'hex')
+            : undefined;
+          const amount = amountCheck.amounts[i];
+
+          txb.sign(
+            i,
+            keyPair,
+            redeemScriptBuf,
+            hashType,
+            amount,
+            witnessScriptBuf,
+          );
         }
-
-        // noble-backed signer (same RFC 6979 low-S signatures, much faster).
-        const keyPair = fastUtxoSigner(
-          utxolib.ECPair.fromWIF(signingKeypair.privKey, network),
-        );
-
-        // Scripts re-derived from the pinned descriptor (VD-4), equal to the
-        // relay's inputDetails by the check above.
-        const derivedScripts = utxoCheck.inputs[i];
-        const witnessScriptBuf = derivedScripts.witnessScript
-          ? Buffer.from(derivedScripts.witnessScript, 'hex')
-          : undefined;
-        const redeemScriptBuf = derivedScripts.redeemScript
-          ? Buffer.from(derivedScripts.redeemScript, 'hex')
-          : undefined;
-        const amount = amountCheck.amounts[i];
-
-        txb.sign(
-          i,
-          keyPair,
-          redeemScriptBuf,
-          hashType,
-          amount,
-          witnessScriptBuf,
-        );
-
-        // Clear per-input private key material
-        signingKeypair.privKey = '';
+      } finally {
+        // Drop the derived signers (they hold private key material).
+        signers.clear();
       }
 
       // Build with both wallet + key sigs (still incomplete if M>1)
