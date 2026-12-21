@@ -1,4 +1,5 @@
-Fixes the amount shown when you send to your own address: SSP Key now shows the amount you entered, labelled "To your own wallet", instead of adding the change to it.
-• New "Inputs and outputs" section under Advanced: inputs spent, amount, change and network fee
-• Updated translations
-Works with SSP Wallet 2.3.0.
+Large vault approvals are much faster: a 369-input transaction that froze SSP Key for minutes now signs in about a second.
+• French and transaction history fully translated
+• Danish and Turkish added
+• Zcash ready for the 17 December network upgrade
+Update SSP Wallet to 2.3.1 as well.
