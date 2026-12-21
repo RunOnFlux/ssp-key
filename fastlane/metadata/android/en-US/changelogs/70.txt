@@ -1,0 +1,5 @@
+Large vault approvals are much faster: a 369-input transaction that froze SSP Key for minutes now signs in about a second.
+• French and transaction history fully translated
+• Danish and Turkish added
+• Zcash ready for the 17 December network upgrade
+Update SSP Wallet to 2.3.1 as well.
