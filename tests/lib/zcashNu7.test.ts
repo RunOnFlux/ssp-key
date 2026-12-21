@@ -35,7 +35,7 @@ const WALLET_MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const KEY_MNEMONIC =
   'legal winner thank year wave sausage worth useful legal winner thank yellow';
-const NU7_BRANCH_ID = 0x77190ad9;
+const NU8_BRANCH_ID = 0x42e13092; // ZIP 280, mainnet block 3,685,000
 const SIGHASH_ALL = utxolib.Transaction.SIGHASH_ALL;
 
 const net = (chain) => utxolib.networks[blockchains[chain].libid];
@@ -66,7 +66,7 @@ function fundingTx(chain, script, value, tag) {
   if (chain === 'zec') {
     tx.version = 5;
     tx.versionGroupId = 0x26a7270a;
-    tx.consensusBranchId = NU7_BRANCH_ID;
+    tx.consensusBranchId = NU8_BRANCH_ID;
   } else {
     tx.version = 4;
     tx.versionGroupId = 0x892f2085;
@@ -171,10 +171,10 @@ beforeEach(() => {
 });
 
 describe('chain config', () => {
-  it('ZEC is v5 (NU7) and Flux stays v4', () => {
+  it('ZEC is v5 (NU8 branch id) and Flux stays v4', () => {
     expect(blockchains.zec.txVersion).toBe(5);
     expect(blockchains.zec.txGroupID).toBe(0x26a7270a);
-    expect(net('zec').consensusBranchId[5]).toBe(NU7_BRANCH_ID);
+    expect(net('zec').consensusBranchId[5]).toBe(NU8_BRANCH_ID);
     expect(blockchains.flux.txVersion).toBe(4);
     expect(blockchains.flux.txGroupID).toBe(0x892f2085);
   });
@@ -208,8 +208,8 @@ describe('consumer ZEC v5 2-of-2', () => {
     const final = utxolib.Transaction.fromHex(finalHex, net(chain));
     expect(final.version).toBe(5);
     expect(final.versionGroupId).toBe(0x26a7270a);
-    expect(final.consensusBranchId).toBe(NU7_BRANCH_ID);
-    expect(finalHex.slice(0, 24)).toBe('050000800a27a726d90a1977');
+    expect(final.consensusBranchId).toBe(NU8_BRANCH_ID);
+    expect(finalHex.slice(0, 24)).toBe('050000800a27a7269230e142');
 
     const validity = zip244Validity(chain, finalHex, [
       { value: 150000, script: m.scripts.scriptPubKey },
