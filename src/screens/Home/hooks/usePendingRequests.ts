@@ -356,6 +356,10 @@ export function usePendingRequests(
   // older vault payload must never overwrite the verdict of a newer one
   // (bumped on every new request and on reject/completion cleanup).
   const solDecodeSeqRef = useRef(0);
+  // Digest of the vault request on screen while its checks run or have passed;
+  // null when there is none or its checks failed (a redelivery then retries).
+  // A ref: Home's poll resolves in a closure of an older render.
+  const activeVaultDigestRef = useRef<string | null>(null);
   const [fluxNodeStartData, setFluxNodeStartDataState] = useState<Record<
     string,
     unknown
@@ -513,8 +517,25 @@ export function usePendingRequests(
     // the digest of the exact request it was decoded from; the screen arms
     // that digest on approval and the sign action refuses any other request.
     const requestDigest = vaultRequestDigest(data);
-    const bind = (tx: VaultDecodedTx) =>
-      bindDecodedToRequest(tx, requestDigest);
+    // The relay delivers a pending request more than once (replayed on socket
+    // join, and returned by the poll on open / notification tap). Resetting
+    // the one already on screen would close an open authentication prompt and
+    // make the user approve twice.
+    if (activeVaultDigestRef.current === requestDigest) {
+      console.log('[Vault Signing] Request already on screen, ignoring');
+      return;
+    }
+    const allowRetry = () => {
+      if (activeVaultDigestRef.current === requestDigest) {
+        activeVaultDigestRef.current = null;
+      }
+    };
+    const bind = (tx: VaultDecodedTx) => {
+      if (tx.error) {
+        allowRetry();
+      }
+      return bindDecodedToRequest(tx, requestDigest);
+    };
     const failed = (error: string): VaultDecodedTx =>
       bind({ sender: '', recipients: [], fee: '0', error });
     // VD-3 at receipt: the vault descriptor must be present, verify, name
@@ -522,6 +543,7 @@ export function usePendingRequests(
     // (first sight → pin confirmation; refused → blocked with the reason);
     // the descriptor is part of the request digest, so the sign action signs
     // only the request — and the vault — that was confirmed on screen.
+    activeVaultDigestRef.current = requestDigest;
     setVaultSigningData(data);
     // Every incoming request must start from a clean decode state — never
     // render a stale sol verdict or stale decoded values from a previous
@@ -649,6 +671,9 @@ export function usePendingRequests(
           },
           (state) => {
             if (solDecodeSeqRef.current === decodeSeq) {
+              if (state?.mismatch || state?.kind === 'undecodable') {
+                allowRetry();
+              }
               setSolDecodeState(state);
             }
           },
@@ -780,6 +805,7 @@ export function usePendingRequests(
   const clearVaultSigningState = () => {
     // also drops a pin confirmation staged for this request (VD-3)
     clearVaultRequestState('vaultsign');
+    activeVaultDigestRef.current = null;
     solDecodeSeqRef.current += 1; // discard any in-flight sol decode
     setVaultSigningData(null);
     setDecodedVaultTx(null);

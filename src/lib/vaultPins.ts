@@ -307,6 +307,23 @@ export function isVaultPinStaged(pinKey: string, hash: string): boolean {
   return stagedPins.get(pinKey) === hash;
 }
 
+/**
+ * True when the user has confirmed exactly this descriptor: staged on the pin
+ * screen, or already saved. The sign action saves the pin and drops the staged
+ * confirmation while the request is still on screen, so a screen checking only
+ * the staged one would ask the user to confirm the same vault again.
+ */
+export function isVaultPinConfirmed(pinKey: string, hash: string): boolean {
+  if (isVaultPinStaged(pinKey, hash)) {
+    return true;
+  }
+  try {
+    return getVaultPin(pinKey)?.hash === hash;
+  } catch {
+    return false; // unreadable store: never counts as confirmed
+  }
+}
+
 /** Drops a staged confirmation (persisted, or the request went away). */
 export function clearStagedVaultPin(pinKey: string): void {
   if (stagedPins.delete(pinKey)) {
