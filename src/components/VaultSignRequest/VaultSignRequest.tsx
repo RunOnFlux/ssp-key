@@ -24,7 +24,7 @@ import {
 import VaultRiskStrip from './VaultRiskStrip';
 import VaultPinConfirm from '../VaultPinConfirm/VaultPinConfirm';
 import {
-  isVaultPinStaged,
+  isVaultPinConfirmed,
   readLatestVaultVerdict,
   readVaultVerdict,
   stageVaultPinConfirmation,
@@ -192,7 +192,7 @@ const VaultSignRequest: React.FC<VaultSignRequestProps> = ({
     readLatestVaultVerdict<VaultDescriptorVerdict>('vaultsign');
   const pinToConfirm =
     latestVerdict?.kind === 'needs_pin' &&
-    !isVaultPinStaged(latestVerdict.pinKey, latestVerdict.hash)
+    !isVaultPinConfirmed(latestVerdict.pinKey, latestVerdict.hash)
       ? latestVerdict
       : null;
   const descriptorRefused =
@@ -201,7 +201,7 @@ const VaultSignRequest: React.FC<VaultSignRequestProps> = ({
     !descriptorVerdict ||
     descriptorVerdict.kind === 'refused' ||
     (descriptorVerdict.kind === 'needs_pin' &&
-      !isVaultPinStaged(descriptorVerdict.pinKey, descriptorVerdict.hash));
+      !isVaultPinConfirmed(descriptorVerdict.pinKey, descriptorVerdict.hash));
   const approvalBlocked =
     solBlocked ||
     solPending ||

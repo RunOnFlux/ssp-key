@@ -18,7 +18,7 @@ import { SlideToApprove } from '../request';
 import { Card } from '../ui';
 import VaultPinConfirm from '../VaultPinConfirm/VaultPinConfirm';
 import {
-  isVaultPinStaged,
+  isVaultPinConfirmed,
   readVaultVerdict,
   stageVaultPinConfirmation,
   useVaultPinStoreVersion,
@@ -111,7 +111,7 @@ const FluxNodeStartRequest: React.FC<FluxNodeStartRequestProps> = ({
   );
   const pinToConfirm =
     verdict?.kind === 'needs_pin' &&
-    !isVaultPinStaged(verdict.pinKey, verdict.hash)
+    !isVaultPinConfirmed(verdict.pinKey, verdict.hash)
       ? verdict
       : null;
   const descriptorRefused = verdict?.kind === 'refused' ? verdict : null;

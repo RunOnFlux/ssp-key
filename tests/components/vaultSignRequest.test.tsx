@@ -10,7 +10,9 @@ import {
   disarmVaultApproval,
 } from '../../src/lib/vaultApprovalBinding';
 import {
+  clearStagedVaultPin,
   clearVaultVerdict,
+  pinVaultDescriptor,
   publishVaultVerdict,
   resetAllVaultPins,
 } from '../../src/lib/vaultPins';
@@ -400,6 +402,33 @@ describe('VaultSignRequest vault descriptor (VD-3)', () => {
     await press('authentication');
     expect(actionStatus).toHaveBeenCalledWith(true);
     expect(consumeVaultApproval('digest-A')).toBe(true);
+  });
+
+  it('first sight: saving the pin while signing does not ask for it again', async () => {
+    const hash = 'b'.repeat(64);
+    const pinKey = `${DESCRIPTOR.orgId}:${DESCRIPTOR.vaultId}`;
+    render(
+      <VaultSignRequest
+        {...baseProps({
+          decodedTx: decoded({}, 'digest-A', {
+            kind: 'needs_pin',
+            descriptor: DESCRIPTOR,
+            hash,
+            pinKey,
+          }),
+        })}
+      />,
+    );
+    await press('pin-confirm');
+    expect(screen.getByTestId('slider')).toBeTruthy();
+
+    // what commitVaultPin does in the sign action, before it signs
+    act(() => {
+      pinVaultDescriptor(DESCRIPTOR, hash);
+      clearStagedVaultPin(pinKey);
+    });
+    expect(screen.queryByTestId('pin-confirm')).toBeNull();
+    expect(screen.getByTestId('slider')).toBeTruthy();
   });
 
   it('first sight: cancelling the pin confirmation refuses the request', () => {
